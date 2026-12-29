@@ -1,6 +1,6 @@
 {
   "name": "xuekewang-userscript",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "private": true,
   "type": "module",
   "description": "学科网/组卷网移动端 (mzujuan.xkw.com) 试卷爬取、原生 MathML/LaTeX/Word 公式渲染与 A4 排版打印油猴脚本",

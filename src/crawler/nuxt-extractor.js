@@ -102,7 +102,9 @@ export function extractRawPaperPayload(win = globalThis.window, doc = globalThis
     }
   }
 
-  const nuxtDataList = win?.__NUXT__?.data;
+  const pageWin =
+    typeof globalThis.unsafeWindow !== 'undefined' && globalThis.unsafeWindow ? globalThis.unsafeWindow : win;
+  const nuxtDataList = win?.__NUXT__?.data || pageWin?.__NUXT__?.data;
   if (Array.isArray(nuxtDataList)) {
     for (const entry of nuxtDataList) {
       if (entry?.paper && Array.isArray(entry.paper.quesList) && entry.paper.quesList.length > 0) {

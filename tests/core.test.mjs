@@ -14,11 +14,14 @@ import {
 } from '../src/formula/index.js';
 import { buildPreviewContentHtml } from '../src/preview/document-builder.js';
 import {
+  MOBILE_SPOOF_UA,
+  applyMobileNavigatorHook,
   buildMobilePaperUrl,
   isCanonicalMobilePaperUrl,
+  isDesktopUserAgent,
   parsePaperIdentityFromUrl,
   resolveMobileTargetUrl,
-} from '../src/router/url.js';
+} from '../src/router/index.js';
 
 const SAMPLE_MATHML_B64 = Buffer.from(
   '<math><mrow><mi>a</mi><mo>=</mo><mfrac><mrow><msup><mi>d</mi><mn>2</mn></msup></mrow><mrow><mn>2</mn><mi>x</mi></mrow></mfrac><mfenced open="(" close=")"><mrow><mfrac><mn>1</mn><mrow><mi mathvariant="normal">Δ</mi><msubsup><mi>t</mi><mn>2</mn><mn>2</mn></msubsup></mrow></mfrac><mo>−</mo><mfrac><mn>1</mn><mrow><mi mathvariant="normal">Δ</mi><msubsup><mi>t</mi><mn>1</mn><mn>2</mn></msubsup></mrow></mfrac></mrow></mfenced></mrow></math>',
@@ -177,4 +180,37 @@ test('decodeHtmlEntities and all renderers eliminate nbsp and decode math/Greek 
   assert.ok(markdown.includes('2×10°'));
   assert.ok(markdown.includes('α = 30°'));
   assert.ok(markdown.includes('Δx = 0'));
+});
+
+test('mobile anti-PC redirect hook spoofs desktop navigator UA to mobile and skips real mobile UA', () => {
+  assert.equal(
+    isDesktopUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/134.0.0.0 Safari/537.36'),
+    true,
+  );
+  assert.equal(isDesktopUserAgent(MOBILE_SPOOF_UA), false);
+
+  function FakeNavigator() {}
+  Object.defineProperty(FakeNavigator.prototype, 'userAgent', {
+    get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/134.0.0.0 Safari/537.36',
+    configurable: true,
+  });
+  Object.defineProperty(FakeNavigator.prototype, 'platform', {
+    get: () => 'MacIntel',
+    configurable: true,
+  });
+  Object.defineProperty(FakeNavigator.prototype, 'maxTouchPoints', {
+    get: () => 0,
+    configurable: true,
+  });
+  const desktopWin = { Navigator: FakeNavigator, navigator: new FakeNavigator() };
+  assert.equal(applyMobileNavigatorHook(desktopWin), true);
+  assert.equal(desktopWin.navigator.userAgent, MOBILE_SPOOF_UA);
+  assert.equal(desktopWin.navigator.platform, 'iPhone');
+  assert.equal(desktopWin.navigator.maxTouchPoints, 5);
+  assert.equal(desktopWin.__XKW_MOBILE_UA_HOOKED__, true);
+
+  const realMobileWin = {
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36' },
+  };
+  assert.equal(applyMobileNavigatorHook(realMobileWin), false);
 });

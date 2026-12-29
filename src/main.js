@@ -9,6 +9,7 @@ import { downloadDocxDocument, downloadMarkdownDocument } from './exporter/index
 import { PreviewOverlayController } from './preview/overlay.js';
 import {
   initPcRedirectGuide,
+  installMobileAntiPcRedirectHook,
   isMobileHost,
   isPcHost,
   resolveMobileTargetUrl,
@@ -43,7 +44,7 @@ function bootstrapStudioApp(hostMode) {
         return null;
       }
       if (resolved.protocolWarning === 'WAF_SLIDER_REQUIRED') {
-        showToast('协议触发验证，已切回页内题干', 3600);
+        showToast('协议暂需验证，点「移动版」可稳定获取完整原生公式与解析', 4000);
       } else {
         hideToast();
       }
@@ -188,7 +189,13 @@ function bootstrap() {
 }
 
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootstrap);
+  if (isMobileHost(window.location.hostname)) {
+    installMobileAntiPcRedirectHook();
+  }
+  document.addEventListener('DOMContentLoaded', bootstrap, { once: true });
 } else {
+  if (isMobileHost(window.location.hostname)) {
+    installMobileAntiPcRedirectHook();
+  }
   bootstrap();
 }

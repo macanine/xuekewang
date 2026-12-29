@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         组卷网/学科网移动端试卷打印与公式导出助手
 // @namespace    https://github.com/macanine/xuekewang
-// @version      8.0.0
+// @version      8.0.1
 // @description  支持 PC/移动端双端接管原生下载按钮，跨端纯协议提取 mzujuan 全卷试题与答案解析，原生 MathML/LaTeX/Word OMML 可编辑公式导出与 A4 排版预览
 // @author       nuym, WorkingFishQ, xiaohuya
 // @match        *://zujuan.xkw.com/*
 // @match        *://mzujuan.xkw.com/*
 // @icon         https://mzujuan.xkw.com/favicon.ico
+// @grant        unsafeWindow
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addStyle
@@ -19,7 +20,7 @@
 // @connect      xkw.com
 // @updateURL    https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js
 // @downloadURL  https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js
-// @run-at       document-end
+// @run-at       document-start
 // @license      MITNC-1.0
 // ==/UserScript==
 
@@ -710,7 +711,8 @@
         return fromVue;
       }
     }
-    const nuxtDataList = win?.__NUXT__?.data;
+    const pageWin = typeof globalThis.unsafeWindow !== "undefined" && globalThis.unsafeWindow ? globalThis.unsafeWindow : win;
+    const nuxtDataList = win?.__NUXT__?.data || pageWin?.__NUXT__?.data;
     if (Array.isArray(nuxtDataList)) {
       for (const entry of nuxtDataList) {
         if (entry?.paper && Array.isArray(entry.paper.quesList) && entry.paper.quesList.length > 0) {
@@ -4266,6 +4268,118 @@ ${parseText}`, "");
     window.addEventListener("hashchange", refresh);
   }
 
+  // src/router/mobile-hook.js
+  var MOBILE_SPOOF_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+  var MOBILE_UA_REGEX = /Android|iPhone|SymbianOS|Windows Phone|iPad|iPod|Mobile/i;
+  function isDesktopUserAgent(userAgent = "") {
+    return !MOBILE_UA_REGEX.test(String(userAgent || ""));
+  }
+  function applyMobileNavigatorHook(targetWindow, options = {}) {
+    if (!targetWindow || !targetWindow.navigator) return false;
+    if (targetWindow.__XKW_MOBILE_UA_HOOKED__) return true;
+    const currentUa = String(targetWindow.navigator.userAgent || "");
+    if (!options.force && !isDesktopUserAgent(currentUa)) {
+      return false;
+    }
+    const spoofUa = options.userAgent || MOBILE_SPOOF_UA;
+    const navProto = targetWindow.Navigator?.prototype;
+    const navObj = targetWindow.navigator;
+    const defineGetter = (obj, prop, getter) => {
+      if (!obj) return;
+      try {
+        Object.defineProperty(obj, prop, {
+          get: getter,
+          configurable: true
+        });
+      } catch {
+      }
+    };
+    const mobileUaData = {
+      mobile: true,
+      platform: "iOS",
+      brands: [
+        { brand: "Safari", version: "17" },
+        { brand: "Mobile Safari", version: "17" }
+      ],
+      getHighEntropyValues: async () => ({
+        mobile: true,
+        platform: "iOS",
+        platformVersion: "17.4.0",
+        model: "iPhone"
+      }),
+      toJSON() {
+        return { mobile: true, platform: "iOS", brands: this.brands };
+      }
+    };
+    defineGetter(navProto, "userAgent", () => spoofUa);
+    defineGetter(navObj, "userAgent", () => spoofUa);
+    defineGetter(navProto, "platform", () => "iPhone");
+    defineGetter(navObj, "platform", () => "iPhone");
+    defineGetter(navProto, "maxTouchPoints", () => 5);
+    defineGetter(navObj, "maxTouchPoints", () => 5);
+    if ("userAgentData" in navObj || navProto && "userAgentData" in navProto) {
+      defineGetter(navProto, "userAgentData", () => mobileUaData);
+      defineGetter(navObj, "userAgentData", () => mobileUaData);
+    }
+    try {
+      targetWindow.__XKW_MOBILE_UA_HOOKED__ = true;
+    } catch {
+    }
+    return true;
+  }
+  function buildInlineHookScript(spoofUa) {
+    return `(() => {
+    if (window.__XKW_MOBILE_UA_HOOKED__) return;
+    if (/Android|iPhone|SymbianOS|Windows Phone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')) return;
+    const ua = ${JSON.stringify(spoofUa)};
+    const def = (obj, prop, fn) => {
+      if (!obj) return;
+      try { Object.defineProperty(obj, prop, { get: fn, configurable: true }); } catch {}
+    };
+    const proto = window.Navigator && window.Navigator.prototype;
+    def(proto, 'userAgent', () => ua);
+    def(navigator, 'userAgent', () => ua);
+    def(proto, 'platform', () => 'iPhone');
+    def(navigator, 'platform', () => 'iPhone');
+    def(proto, 'maxTouchPoints', () => 5);
+    def(navigator, 'maxTouchPoints', () => 5);
+    if ('userAgentData' in navigator || (proto && 'userAgentData' in proto)) {
+      const uaData = {
+        mobile: true,
+        platform: 'iOS',
+        brands: [{ brand: 'Safari', version: '17' }],
+        getHighEntropyValues: async () => ({ mobile: true, platform: 'iOS', model: 'iPhone' }),
+      };
+      def(proto, 'userAgentData', () => uaData);
+      def(navigator, 'userAgentData', () => uaData);
+    }
+    window.__XKW_MOBILE_UA_HOOKED__ = true;
+  })();`;
+  }
+  function installMobileAntiPcRedirectHook(options = {}) {
+    const pageWin = typeof globalThis.unsafeWindow !== "undefined" && globalThis.unsafeWindow ? globalThis.unsafeWindow : globalThis.window;
+    let hooked = false;
+    if (pageWin) {
+      hooked = applyMobileNavigatorHook(pageWin, options) || hooked;
+    }
+    if (globalThis.window && globalThis.window !== pageWin) {
+      hooked = applyMobileNavigatorHook(globalThis.window, options) || hooked;
+    }
+    const doc = globalThis.document;
+    const needsMainWorldInject = !pageWin || !pageWin.__XKW_MOBILE_UA_HOOKED__ || isDesktopUserAgent(pageWin.navigator?.userAgent || "");
+    if (doc && doc.documentElement && needsMainWorldInject) {
+      try {
+        const script = doc.createElement("script");
+        script.textContent = buildInlineHookScript(options.userAgent || MOBILE_SPOOF_UA);
+        doc.documentElement.prepend(script);
+        script.remove();
+        hooked = true;
+      } catch {
+      }
+    }
+    return hooked;
+  }
+
   // src/ui/mobile-bar.js
   var BAR_STYLE_ID = "xkw-mobile-bar-style";
   var BAR_ID = "xkw-mobile-action-bar";
@@ -4563,7 +4677,7 @@ ${parseText}`, "");
           return null;
         }
         if (resolved.protocolWarning === "WAF_SLIDER_REQUIRED") {
-          showToast("\u534F\u8BAE\u89E6\u53D1\u9A8C\u8BC1\uFF0C\u5DF2\u5207\u56DE\u9875\u5185\u9898\u5E72", 3600);
+          showToast("\u534F\u8BAE\u6682\u9700\u9A8C\u8BC1\uFF0C\u70B9\u300C\u79FB\u52A8\u7248\u300D\u53EF\u7A33\u5B9A\u83B7\u53D6\u5B8C\u6574\u539F\u751F\u516C\u5F0F\u4E0E\u89E3\u6790", 4e3);
         } else {
           hideToast();
         }
@@ -4694,8 +4808,14 @@ ${parseText}`, "");
     }
   }
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", bootstrap);
+    if (isMobileHost(window.location.hostname)) {
+      installMobileAntiPcRedirectHook();
+    }
+    document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
   } else {
+    if (isMobileHost(window.location.hostname)) {
+      installMobileAntiPcRedirectHook();
+    }
     bootstrap();
   }
 })();
