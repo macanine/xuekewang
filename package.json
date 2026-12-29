@@ -1,0 +1,28 @@
+{
+  "name": "xuekewang-userscript",
+  "version": "8.0.0",
+  "private": true,
+  "type": "module",
+  "description": "学科网/组卷网移动端 (mzujuan.xkw.com) 试卷爬取、原生 MathML/LaTeX/Word 公式渲染与 A4 排版打印油猴脚本",
+  "exports": {
+    "./config": "./src/config/index.js",
+    "./router": "./src/router/index.js",
+    "./crawler": "./src/crawler/index.js",
+    "./formula": "./src/formula/index.js",
+    "./exporter": "./src/exporter/index.js",
+    "./preview": "./src/preview/index.js",
+    "./protocol": "./src/protocol/index.js"
+  },
+  "bin": {
+    "xkw": "./scripts/xkw-cli.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "fetch": "node scripts/xkw-cli.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

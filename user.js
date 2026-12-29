@@ -1,3744 +1,4701 @@
 // ==UserScript==
-// @name         组卷网/学科网试卷打印助手
-// @version      6.0.0
-// @description  所见即所得试卷排版，支持版式预设、自动记忆、公式随字号缩放、顶层题目工具条与题内自然分页
+// @name         组卷网/学科网移动端试卷打印与公式导出助手
+// @namespace    https://github.com/macanine/xuekewang
+// @version      8.0.0
+// @description  支持 PC/移动端双端接管原生下载按钮，跨端纯协议提取 mzujuan 全卷试题与答案解析，原生 MathML/LaTeX/Word OMML 可编辑公式导出与 A4 排版预览
 // @author       nuym, WorkingFishQ, xiaohuya
 // @match        *://zujuan.xkw.com/*
-// @icon         https://zujuan.xkw.com/favicon.ico
-// @grant        GM_notification
+// @match        *://mzujuan.xkw.com/*
+// @icon         https://mzujuan.xkw.com/favicon.ico
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addStyle
+// @grant        GM_notification
+// @grant        GM_xmlhttpRequest
+// @connect      mzujuan.xkw.com
+// @connect      zujuan.xkw.com
+// @connect      staticzujuan.xkw.com
+// @connect      img.xkw.com
+// @connect      xkw.com
+// @updateURL    https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js
+// @downloadURL  https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js
 // @run-at       document-end
-// @license      GNU Affero General Public License v3.0
+// @license      MITNC-1.0
 // ==/UserScript==
 
-(function () {
-    'use strict';
+(() => {
+  // src/config/constants.js
+  var PC_HOST = "zujuan.xkw.com";
+  var MOBILE_HOST = "mzujuan.xkw.com";
+  var MOBILE_ORIGIN = `https://${MOBILE_HOST}`;
+  var FORMULA_CDN_BASE = "https://staticzujuan.xkw.com/quesimg/";
+  var MOBILE_AD_SELECTORS = Object.freeze([
+    ".app-box",
+    ".default-app-box",
+    ".open-app-bar",
+    ".download-app-banner",
+    ".app-download-tip",
+    ".aside-pop.activity-btn",
+    ".ai-entry.fixed"
+  ]);
+  var FORMULA_MODES = Object.freeze([
+    { value: "native", label: "\u539F\u751F MathML" },
+    { value: "svg", label: "\u77E2\u91CF SVG" },
+    { value: "latex", label: "LaTeX \u6E90\u7801" }
+  ]);
+  var PRINT_MODES = Object.freeze([
+    { value: "q", label: "\u4EC5\u8BD5\u9898" },
+    { value: "qa", label: "\u8BD5\u9898\u4E0E\u7B54\u6848\u89E3\u6790" },
+    { value: "qe", label: "\u7B54\u6848\u89E3\u6790\u9644\u672B\u5C3E" },
+    { value: "a", label: "\u4EC5\u7B54\u6848\u4E0E\u89E3\u6790" }
+  ]);
+  var FONT_OPTIONS = Object.freeze([
+    { value: '"Times New Roman", SimSun, "Songti SC", serif', label: "\u5B8B\u4F53 + \u65B0\u7F57\u9A6C" },
+    { value: 'SimSun, "Songti SC", serif', label: "\u5B8B\u4F53" },
+    { value: '"Microsoft YaHei", "PingFang SC", sans-serif', label: "\u5FAE\u8F6F\u96C5\u9ED1" },
+    { value: 'SimHei, "PingFang SC", sans-serif', label: "\u9ED1\u4F53" },
+    { value: 'KaiTi, "Songti SC", serif', label: "\u6977\u4F53" },
+    { value: 'FangSong, "Songti SC", serif', label: "\u4EFF\u5B8B" },
+    { value: '"Noto Serif SC", "Times New Roman", serif', label: "\u601D\u6E90\u5B8B\u4F53" },
+    { value: '"Noto Sans SC", "PingFang SC", sans-serif', label: "\u601D\u6E90\u9ED1\u4F53" }
+  ]);
+  var SIZE_OPTIONS = Object.freeze([
+    "14px",
+    "15px",
+    "16px",
+    "17px",
+    "18px",
+    "20px",
+    "22px"
+  ]);
+  var LINE_HEIGHT_OPTIONS = Object.freeze([
+    { value: "1.2", label: "1.2" },
+    { value: "1.35", label: "1.35" },
+    { value: "1.5", label: "1.5" },
+    { value: "1.75", label: "1.75" },
+    { value: "2", label: "2.0" }
+  ]);
+  var LAYOUT_PRESETS = Object.freeze({
+    exam: {
+      label: "\u8003\u8BD5\u6807\u51C6",
+      settings: {
+        font: '"Times New Roman", SimSun, "Songti SC", serif',
+        size: "16px",
+        lineHeight: "1.5",
+        titleSize: "24px",
+        pageFont: '"Times New Roman", SimSun, "Songti SC", serif',
+        pageSize: "12px",
+        pageBold: true,
+        showPageNumber: true,
+        pageMargins: "18,15,22,15",
+        questionSpacing: "10",
+        paragraphSpacing: "8",
+        contentAlign: "left",
+        numberGap: "0.55",
+        answerRowHeight: "1.8",
+        pageGap: "20",
+        previewLayout: "double",
+        previewZoom: "auto"
+      }
+    },
+    "word-normal": {
+      label: "Word \u666E\u901A",
+      settings: { pageMargins: "25.4,25.4,25.4,25.4" }
+    },
+    "word-narrow": {
+      label: "Word \u7A84",
+      settings: { pageMargins: "12.7,12.7,12.7,12.7" }
+    },
+    "word-moderate": {
+      label: "Word \u9002\u4E2D",
+      settings: { pageMargins: "25.4,19.05,25.4,19.05" }
+    },
+    compact: {
+      label: "\u7D27\u51D1\u7701\u7EB8",
+      settings: {
+        pageMargins: "12,12,16,12",
+        questionSpacing: "4",
+        paragraphSpacing: "4",
+        lineHeight: "1.35"
+      }
+    },
+    "word-wide": {
+      label: "Word \u5BBD",
+      settings: { pageMargins: "25.4,50.8,25.4,50.8" }
+    }
+  });
+  var DEFAULT_SETTINGS = Object.freeze({
+    mode: "q",
+    formulaMode: "native",
+    font: '"Times New Roman", SimSun, "Songti SC", serif',
+    size: "16px",
+    lineHeight: "1.5",
+    title: "",
+    titleSize: "24px",
+    pageFont: '"Times New Roman", SimSun, "Songti SC", serif',
+    pageSize: "12px",
+    pageBold: true,
+    showPageNumber: true,
+    pageMargins: "18,15,22,15",
+    layoutPreset: "exam",
+    questionSpacing: "10",
+    previewLayout: "double",
+    previewZoom: "auto",
+    paragraphSpacing: "8",
+    contentAlign: "left",
+    numberGap: "0.55",
+    answerRowHeight: "1.8",
+    pageGap: "20",
+    editorPanelWidth: "340",
+    editorPanelTab: "document",
+    editorOpen: true,
+    includeParse: true,
+    autoRedirectMobile: false,
+    interceptNativeDownload: true,
+    interceptAction: "studio"
+  });
+  var PERSISTABLE_SETTING_KEYS = Object.freeze([
+    "mode",
+    "formulaMode",
+    "font",
+    "size",
+    "lineHeight",
+    "titleSize",
+    "pageFont",
+    "pageSize",
+    "pageBold",
+    "showPageNumber",
+    "pageMargins",
+    "layoutPreset",
+    "questionSpacing",
+    "previewLayout",
+    "previewZoom",
+    "paragraphSpacing",
+    "contentAlign",
+    "numberGap",
+    "answerRowHeight",
+    "pageGap",
+    "editorPanelWidth",
+    "editorPanelTab",
+    "editorOpen",
+    "includeParse",
+    "autoRedirectMobile",
+    "interceptNativeDownload",
+    "interceptAction"
+  ]);
 
-    const Config = {
-        fontMode: 'original',
-        customFontFamily: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", Arial, sans-serif',
-        adSelectors: ['.aside-pop.activity-btn', '.ai-entry.fixed'],
+  // src/config/storage.js
+  var FALLBACK_PREFIX = "xkw_mobile_studio_";
+  function hasGmGet() {
+    return typeof globalThis.GM_getValue === "function";
+  }
+  function hasGmSet() {
+    return typeof globalThis.GM_setValue === "function";
+  }
+  function getValue(key, fallbackValue) {
+    if (hasGmGet()) {
+      return globalThis.GM_getValue(key, fallbackValue);
+    }
+    try {
+      const raw = globalThis.localStorage?.getItem(`${FALLBACK_PREFIX}${key}`);
+      if (raw === null || raw === void 0) return fallbackValue;
+      return JSON.parse(raw);
+    } catch {
+      return fallbackValue;
+    }
+  }
+  function setValue(key, value) {
+    if (hasGmSet()) {
+      globalThis.GM_setValue(key, value);
+      return;
+    }
+    try {
+      globalThis.localStorage?.setItem(`${FALLBACK_PREFIX}${key}`, JSON.stringify(value));
+    } catch {
+    }
+  }
+  function injectStyle(cssText, styleId = "") {
+    if (typeof globalThis.GM_addStyle === "function" && !styleId) {
+      return globalThis.GM_addStyle(cssText);
+    }
+    if (typeof document === "undefined") return null;
+    if (styleId) {
+      const existing = document.getElementById(styleId);
+      if (existing) {
+        existing.textContent = cssText;
+        return existing;
+      }
+    }
+    const styleEl = document.createElement("style");
+    if (styleId) styleEl.id = styleId;
+    styleEl.textContent = cssText;
+    (document.head || document.documentElement).appendChild(styleEl);
+    return styleEl;
+  }
+  function loadSettings(overrides = {}) {
+    const result = { ...DEFAULT_SETTINGS };
+    for (const key of PERSISTABLE_SETTING_KEYS) {
+      const storageKey = key === "mode" ? "printMode" : key;
+      const stored = getValue(storageKey, DEFAULT_SETTINGS[key]);
+      if (stored !== void 0 && stored !== null) {
+        result[key] = stored;
+      }
+    }
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value !== void 0) result[key] = value;
+    }
+    result.pageBold = String(result.pageBold) !== "false";
+    result.showPageNumber = result.showPageNumber !== false && String(result.showPageNumber) !== "false";
+    result.editorOpen = result.editorOpen !== false && String(result.editorOpen) !== "false";
+    result.includeParse = result.includeParse !== false && String(result.includeParse) !== "false";
+    result.autoRedirectMobile = result.autoRedirectMobile === true || String(result.autoRedirectMobile) === "true";
+    result.interceptNativeDownload = result.interceptNativeDownload !== false && String(result.interceptNativeDownload) !== "false";
+    result.interceptAction = result.interceptAction === "docx" ? "docx" : "studio";
+    return result;
+  }
+  function saveSettings(partial = {}) {
+    for (const key of PERSISTABLE_SETTING_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(partial, key)) continue;
+      const storageKey = key === "mode" ? "printMode" : key;
+      setValue(storageKey, partial[key]);
+    }
+  }
+
+  // src/formula/decoder.js
+  var FORMULA_HASH_REGEX = /Upload\/formula\/([a-f0-9]+)\.(svg|png)(?:[?#]|$)/i;
+  var IMG_TAG_REGEX = /<img\b[^>]*>/gi;
+  var NAMED_HTML_ENTITIES = Object.freeze({
+    nbsp: " ",
+    ensp: " ",
+    emsp: "\u3000",
+    thinsp: " ",
+    zwnj: "",
+    zwj: "",
+    quot: '"',
+    apos: "'",
+    lt: "<",
+    gt: ">",
+    amp: "&",
+    times: "\xD7",
+    divide: "\xF7",
+    plusmn: "\xB1",
+    minus: "\u2212",
+    deg: "\xB0",
+    middot: "\xB7",
+    bull: "\u2022",
+    hellip: "\u2026",
+    mdash: "\u2014",
+    ndash: "\u2013",
+    ldquo: "\u201C",
+    rdquo: "\u201D",
+    lsquo: "\u2018",
+    rsquo: "\u2019",
+    laquo: "\xAB",
+    raquo: "\xBB",
+    le: "\u2264",
+    ge: "\u2265",
+    ne: "\u2260",
+    approx: "\u2248",
+    equiv: "\u2261",
+    infin: "\u221E",
+    radic: "\u221A",
+    prop: "\u221D",
+    sim: "\u223C",
+    cong: "\u2245",
+    ang: "\u2220",
+    perp: "\u22A5",
+    rarr: "\u2192",
+    larr: "\u2190",
+    uarr: "\u2191",
+    darr: "\u2193",
+    harr: "\u2194",
+    rArr: "\u21D2",
+    hArr: "\u21D4",
+    sup1: "\xB9",
+    sup2: "\xB2",
+    sup3: "\xB3",
+    frac12: "\xBD",
+    frac14: "\xBC",
+    frac34: "\xBE",
+    alpha: "\u03B1",
+    beta: "\u03B2",
+    gamma: "\u03B3",
+    delta: "\u03B4",
+    epsilon: "\u03B5",
+    zeta: "\u03B6",
+    eta: "\u03B7",
+    theta: "\u03B8",
+    iota: "\u03B9",
+    kappa: "\u03BA",
+    lambda: "\u03BB",
+    mu: "\u03BC",
+    nu: "\u03BD",
+    xi: "\u03BE",
+    pi: "\u03C0",
+    rho: "\u03C1",
+    sigma: "\u03C3",
+    tau: "\u03C4",
+    phi: "\u03C6",
+    chi: "\u03C7",
+    psi: "\u03C8",
+    omega: "\u03C9",
+    Gamma: "\u0393",
+    Delta: "\u0394",
+    Theta: "\u0398",
+    Lambda: "\u039B",
+    Xi: "\u039E",
+    Pi: "\u03A0",
+    Sigma: "\u03A3",
+    Phi: "\u03A6",
+    Psi: "\u03A8",
+    Omega: "\u03A9"
+  });
+  var HTML_ENTITY_REGEX = /&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z][a-zA-Z0-9]+));/g;
+  var NBSP_ENTITY_REGEX = /&(?:amp;)?(?:nbsp|#160|#x0*a0);/gi;
+  function sanitizeNbspHtml(html = "") {
+    return String(html || "").replace(NBSP_ENTITY_REGEX, " ").replace(/\u00a0/g, " ");
+  }
+  function decodeHtmlEntities(input = "") {
+    return sanitizeNbspHtml(input).replace(HTML_ENTITY_REGEX, (full, hex, dec, named) => {
+      if (hex) {
+        const codePoint = parseInt(hex, 16);
+        if (codePoint === 160) return " ";
+        return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : full;
+      }
+      if (dec) {
+        const codePoint = parseInt(dec, 10);
+        if (codePoint === 160) return " ";
+        return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : full;
+      }
+      if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, named)) {
+        return NAMED_HTML_ENTITIES[named];
+      }
+      const lower = named.toLowerCase();
+      if (lower === "nbsp" || lower === "ensp" || lower === "thinsp") {
+        return " ";
+      }
+      return full;
+    });
+  }
+  function escapeXmlText(input = "") {
+    return String(input).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function escapeHtmlAttr(input = "") {
+    return escapeXmlText(input).replace(/"/g, "&quot;");
+  }
+  function decodeMathMLBase64(encoded = "") {
+    const clean = String(encoded).trim().replace(/\s+/g, "");
+    if (!clean) return "";
+    try {
+      const binary = globalThis.atob(clean);
+      const bytes = new Uint8Array(binary.length);
+      for (let idx = 0; idx < binary.length; idx += 1) {
+        bytes[idx] = binary.charCodeAt(idx);
+      }
+      return new TextDecoder("utf-8").decode(bytes).trim();
+    } catch {
+      return "";
+    }
+  }
+  function extractFormulaHash(src = "") {
+    const match = String(src).match(FORMULA_HASH_REGEX);
+    return match ? match[1].toLowerCase() : "";
+  }
+  function buildFormulaSvgUrl(hash) {
+    if (!hash) return "";
+    return `${FORMULA_CDN_BASE}Upload/formula/${hash}.svg`;
+  }
+  function buildFormulaPngUrl(hash) {
+    if (!hash) return "";
+    return `${FORMULA_CDN_BASE}Upload/formula/${hash}.png`;
+  }
+  function resolveImageUrl(rawSrc = "", preferSvgForFormula = true) {
+    const src = String(rawSrc).trim();
+    if (!src) return "";
+    const hash = extractFormulaHash(src);
+    if (hash) {
+      return preferSvgForFormula ? buildFormulaSvgUrl(hash) : buildFormulaPngUrl(hash);
+    }
+    if (/^https?:\/\//i.test(src) || src.startsWith("data:")) {
+      return src;
+    }
+    if (src.startsWith("//")) {
+      return `https:${src}`;
+    }
+    if (/^Upload\//i.test(src)) {
+      return `${FORMULA_CDN_BASE}${src}`;
+    }
+    try {
+      return new URL(src, MOBILE_ORIGIN).toString();
+    } catch {
+      return src;
+    }
+  }
+  function normalizeLatex(rawLatex = "") {
+    const decoded = decodeHtmlEntities(rawLatex).trim();
+    if (!decoded) return "";
+    if (decoded.startsWith("$$") && decoded.endsWith("$$") && decoded.length > 4) {
+      return decoded.slice(2, -2).trim();
+    }
+    if (decoded.startsWith("$") && decoded.endsWith("$") && decoded.length > 2) {
+      return decoded.slice(1, -1).trim();
+    }
+    return decoded;
+  }
+  function readTagAttr(tagHtml, attrName) {
+    const pattern = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i");
+    const match = tagHtml.match(pattern);
+    if (!match) return "";
+    return match[1] !== void 0 ? match[1] : match[2] || "";
+  }
+  function collectFormulaRegistry(quesList = []) {
+    const registry = /* @__PURE__ */ new Map();
+    const scanHtml = (html) => {
+      if (!html) return;
+      const matches = String(html).matchAll(IMG_TAG_REGEX);
+      for (const match of matches) {
+        const tag = match[0];
+        const src = decodeHtmlEntities(readTagAttr(tag, "src"));
+        const hash = extractFormulaHash(src);
+        if (!hash) continue;
+        const rawMathml = readTagAttr(tag, "mathml").trim();
+        const rawLatex = readTagAttr(tag, "latex").trim();
+        const existing = registry.get(hash) || {
+          hash,
+          svgUrl: buildFormulaSvgUrl(hash),
+          pngUrl: buildFormulaPngUrl(hash),
+          mathmlBase64: "",
+          mathml: "",
+          latex: ""
+        };
+        if (rawMathml && !existing.mathml) {
+          const decodedMathml = decodeMathMLBase64(rawMathml);
+          if (decodedMathml.includes("<math")) {
+            existing.mathmlBase64 = rawMathml;
+            existing.mathml = decodedMathml;
+          }
+        }
+        if (rawLatex && !existing.latex) {
+          existing.latex = normalizeLatex(rawLatex);
+        }
+        registry.set(hash, existing);
+      }
     };
+    for (const question of quesList) {
+      scanHtml(question.quesAnswer);
+      scanHtml(question.quesParse);
+      scanHtml(question.quesBody);
+    }
+    return registry;
+  }
 
-    // ==========================================
-    // 全局样式
-    // ==========================================
-    GM_addStyle(`
-        .zujuanjs-float-print-btn {
-            position: fixed !important; bottom: 30px !important; right: 30px !important;
-            width: 56px !important; height: 56px !important; border-radius: 50% !important;
-            background: #1677ff !important; color: #fff !important; border: none !important;
-            box-shadow: 0 4px 14px rgba(22, 119, 255, 0.4) !important; cursor: pointer !important;
-            z-index: 99999 !important; display: flex !important; align-items: center !important;
-            justify-content: center !important; transition: all 0.3s ease !important; font-size: 22px !important;
-        }
-        .zujuanjs-float-print-btn:hover { background: #4096ff !important; box-shadow: 0 6px 20px rgba(22, 119, 255, 0.5) !important; transform: translateY(-2px) !important; }
-        .zujuanjs-float-print-btn:active { transform: translateY(0) !important; box-shadow: 0 2px 8px rgba(22, 119, 255, 0.3) !important; }
-        .zujuanjs-float-print-btn-text { display: none; }
-        @media (min-width: 768px) {
-            .zujuanjs-float-print-btn { width: auto !important; height: auto !important; border-radius: 28px !important; padding: 12px 24px !important; font-size: 15px !important; font-weight: 500 !important; letter-spacing: 0 !important; }
-            .zujuanjs-float-print-btn-icon { margin-right: 6px; }
-            .zujuanjs-float-print-btn-text { display: inline; }
-        }
+  // src/router/url.js
+  var PAPER_PATH_PATTERN = /\/(\d{1,3})p(\d+)\.html?/i;
+  var QUESTION_PATH_PATTERN = /\/(\d{1,3})q(\d+)\.html?/i;
+  function isPcHost(hostname = "") {
+    return String(hostname).toLowerCase() === PC_HOST;
+  }
+  function isMobileHost(hostname = "") {
+    return String(hostname).toLowerCase() === MOBILE_HOST;
+  }
+  function buildMobilePaperUrl(bankId, paperId) {
+    const subjectId = String(bankId).trim();
+    const pid = String(paperId).trim();
+    if (!/^\d{1,3}$/.test(subjectId) || !/^\d+$/.test(pid)) {
+      return null;
+    }
+    const params = new URLSearchParams({
+      target: "paper_detail",
+      paperId: pid,
+      subjectId
+    });
+    return `${MOBILE_ORIGIN}/${subjectId}p${pid}.html?${params.toString()}`;
+  }
+  function buildMobileQuestionUrl(bankId, quesId) {
+    const subjectId = String(bankId).trim();
+    const qid = String(quesId).trim();
+    if (!/^\d{1,3}$/.test(subjectId) || !/^\d+$/.test(qid)) {
+      return null;
+    }
+    return `${MOBILE_ORIGIN}/${subjectId}q${qid}.html`;
+  }
+  function parsePaperIdentityFromUrl(rawUrl) {
+    let parsed;
+    try {
+      parsed = new URL(rawUrl, MOBILE_ORIGIN);
+    } catch {
+      return { kind: "other", bankId: "", paperId: "", quesId: "" };
+    }
+    const paperMatch = parsed.pathname.match(PAPER_PATH_PATTERN);
+    if (paperMatch) {
+      return {
+        kind: "paper",
+        bankId: paperMatch[1],
+        paperId: paperMatch[2],
+        quesId: ""
+      };
+    }
+    const queryPaperId = parsed.searchParams.get("paperId") || parsed.searchParams.get("paperid") || "";
+    const queryBankId = parsed.searchParams.get("subjectId") || parsed.searchParams.get("bankId") || parsed.searchParams.get("bankid") || "";
+    if (/^\d+$/.test(queryPaperId) && /^\d{1,3}$/.test(queryBankId)) {
+      return {
+        kind: "paper",
+        bankId: queryBankId,
+        paperId: queryPaperId,
+        quesId: ""
+      };
+    }
+    const quesMatch = parsed.pathname.match(QUESTION_PATH_PATTERN);
+    if (quesMatch) {
+      return {
+        kind: "question",
+        bankId: quesMatch[1],
+        paperId: "",
+        quesId: quesMatch[2]
+      };
+    }
+    return { kind: "other", bankId: queryBankId, paperId: "", quesId: "" };
+  }
+  function parsePaperIdentityFromDocument(doc, rawUrl) {
+    const fromUrl = parsePaperIdentityFromUrl(rawUrl);
+    if (fromUrl.kind === "paper") return fromUrl;
+    if (!doc) return fromUrl;
+    const candidates = [];
+    const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute("href");
+    if (canonical) candidates.push(canonical);
+    const ogUrl = doc.querySelector('meta[property="og:url"]')?.getAttribute("content");
+    if (ogUrl) candidates.push(ogUrl);
+    const alternateMobile = doc.querySelector('link[rel="alternate"][media*="handheld"], meta[name="mobile-agent"]');
+    if (alternateMobile) {
+      const attr = alternateMobile.getAttribute("href") || alternateMobile.getAttribute("content") || "";
+      const urlMatch = attr.match(/https?:\/\/[^\s;]+/i);
+      if (urlMatch) candidates.push(urlMatch[0]);
+    }
+    for (const href of candidates) {
+      const parsed = parsePaperIdentityFromUrl(href);
+      if (parsed.kind === "paper") return parsed;
+    }
+    const paperIdInput = doc.querySelector('input[name="paperId"], #paperId, [data-paper-id]')?.getAttribute("value") || doc.querySelector("[data-paper-id]")?.getAttribute("data-paper-id") || "";
+    const bankIdInput = doc.querySelector('input[name="bankId"], #bankId, [data-bank-id], [data-subject-id]')?.getAttribute("value") || doc.querySelector("[data-bank-id]")?.getAttribute("data-bank-id") || doc.querySelector("[data-subject-id]")?.getAttribute("data-subject-id") || "";
+    if (/^\d+$/.test(paperIdInput) && /^\d{1,3}$/.test(bankIdInput)) {
+      return {
+        kind: "paper",
+        bankId: bankIdInput,
+        paperId: paperIdInput,
+        quesId: ""
+      };
+    }
+    return fromUrl;
+  }
+  function resolveMobileTargetUrl(rawUrl, doc = null) {
+    const identity = parsePaperIdentityFromDocument(doc, rawUrl);
+    if (identity.kind === "paper") {
+      return {
+        identity,
+        targetUrl: buildMobilePaperUrl(identity.bankId, identity.paperId),
+        isPaper: true
+      };
+    }
+    if (identity.kind === "question") {
+      return {
+        identity,
+        targetUrl: buildMobileQuestionUrl(identity.bankId, identity.quesId),
+        isPaper: false
+      };
+    }
+    try {
+      const parsed = new URL(rawUrl, MOBILE_ORIGIN);
+      parsed.protocol = "https:";
+      parsed.hostname = MOBILE_HOST;
+      return {
+        identity,
+        targetUrl: parsed.toString(),
+        isPaper: false
+      };
+    } catch {
+      return {
+        identity,
+        targetUrl: `${MOBILE_ORIGIN}/`,
+        isPaper: false
+      };
+    }
+  }
 
-        /* ===== 打印设置对话框 - 紧凑布局 ===== */
-        .print-dialog-container { text-align: left; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 0 2px; }
-        .print-dialog-section { margin-bottom: 14px; }
-        .print-dialog-section:last-child { margin-bottom: 0; }
-        .print-dialog-label { display: block; font-size: 13px; font-weight: 600; color: #1f1f1f; margin-bottom: 8px; }
-        .print-dialog-input {
-            width: 100%; height: 36px; padding: 0 12px; border: 1px solid #d9d9d9;
-            border-radius: 6px; font-size: 13px; outline: none; transition: all 0.2s; box-sizing: border-box;
-        }
-        .print-dialog-input:focus { border-color: #1677ff; box-shadow: 0 0 0 2px rgba(22,119,255,0.15); }
-
-        .print-option-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-        .print-option-card {
-            display: flex; align-items: center; gap: 6px; padding: 8px 12px;
-            border: 1px solid #e8e8e8; border-radius: 6px; cursor: pointer; background: #fafafa; transition: all 0.2s ease;
-        }
-        .print-option-card:hover { background: #f0f5ff; border-color: #91caff; }
-        .print-option-card.active { background: #e6f4ff; border-color: #1677ff; }
-        .print-option-card input[type="radio"] { width: 14px; height: 14px; margin: 0; accent-color: #1677ff; flex-shrink: 0; }
-        .print-option-card span { font-size: 12px; color: #434343; }
-
-        .print-row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-        .print-field { min-width: 0; }
-        .print-field-label { font-size: 11px; color: #888; margin-bottom: 4px; line-height: 1.2; }
-
-        .print-custom-select { position: relative; width: 100%; }
-        .print-custom-select-trigger {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 0 10px; height: 36px; background: #fff;
-            border: 1px solid #d9d9d9; border-radius: 6px; cursor: pointer;
-            font-size: 12px; color: #333; transition: all 0.2s ease; user-select: none; box-sizing: border-box;
-        }
-        .print-custom-select-trigger:hover { border-color: #1677ff; }
-        .print-custom-select.open .print-custom-select-trigger { border-color: #1677ff; box-shadow: 0 0 0 2px rgba(22,119,255,0.15); }
-        .print-custom-select-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-
-        .print-custom-select-arrow {
-            width: 7px; height: 7px; border-left: 2px solid #999; border-bottom: 2px solid #999;
-            transform: rotate(-45deg); transition: transform 0.2s ease; flex-shrink: 0; margin-left: 6px;
-        }
-        .print-custom-select.open .print-custom-select-arrow { transform: rotate(135deg); }
-
-        .print-custom-select-dropdown {
-            position: absolute; top: calc(100% + 4px); left: 0; right: 0; background: #fff;
-            border: 1px solid #e8e8e8; border-radius: 6px; box-shadow: 0 6px 16px rgba(0,0,0,0.08);
-            opacity: 0; visibility: hidden; pointer-events: none; z-index: 99999;
-            transition: all 0.2s ease; max-height: 200px; overflow-y: auto; padding: 4px 0;
-        }
-        .print-custom-select.open .print-custom-select-dropdown { opacity: 1; visibility: visible; pointer-events: auto; }
-
-        .print-custom-select-option {
-            padding: 7px 10px; font-size: 12px; color: #333; cursor: pointer; transition: background 0.15s;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .print-custom-select-option:hover { background: #f5f5f5; }
-        .print-custom-select-option.selected { background: #e6f4ff; color: #1677ff; font-weight: 500; }
-
-        .print-preview-box {
-            padding: 12px 14px; border: 1px solid #e8e8e8; border-radius: 6px;
-            background: #f9f9f9; min-height: 40px; line-height: 1.6; font-size: 14px;
-            color: #333; overflow: hidden;
-        }
-
-        .swal2-popup.print-dialog-popup { padding: 18px 22px 16px !important; }
-        .swal2-popup.print-dialog-popup .swal2-title { font-size: 18px !important; margin: 0 0 12px !important; padding: 0 !important; }
-        .swal2-popup.print-dialog-popup .swal2-html-container { margin: 0 !important; padding: 0 !important; font-size: inherit !important; }
-        .swal2-popup.print-dialog-popup .swal2-actions { margin: 14px 0 0 !important; gap: 8px !important; }
-        .swal2-popup.print-dialog-popup .swal2-confirm,
-        .swal2-popup.print-dialog-popup .swal2-cancel { padding: 8px 22px !important; font-size: 13px !important; font-weight: 500 !important; border-radius: 6px !important; box-shadow: none !important; }
-
-        /* ===== 5.4 响应式精简设置面板 ===== */
-        .swal2-popup.print-dialog-popup {
-            width: min(700px, calc(100vw - 24px)) !important;
-            max-height: calc(100vh - 24px) !important;
-            padding: 20px 22px 16px !important;
-            border-radius: 8px !important;
-        }
-        .swal2-popup.print-dialog-popup .swal2-title {
-            margin-bottom: 16px !important;
-            text-align: left !important;
-            color: #171717 !important;
-            font-size: 19px !important;
-        }
-        .swal2-popup.print-dialog-popup .swal2-html-container { overflow: visible !important; }
-        .print-dialog-container { padding: 0; }
-        .print-dialog-section { margin: 0; padding: 12px 0; border-top: 1px solid #ededed; }
-        .print-dialog-section:first-child { padding-top: 0; border-top: 0; }
-        .print-dialog-label { margin-bottom: 7px; color: #262626; font-size: 12px; }
-        .print-dialog-input,
-        .print-custom-select-trigger { height: 34px; border-color: #d4d4d4; border-radius: 5px; }
-        .print-option-grid {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 2px;
-            padding: 3px;
-            border-radius: 6px;
-            background: #f0f1f2;
-        }
-        .print-option-card {
-            justify-content: center;
-            min-height: 30px;
-            padding: 3px 8px;
-            border: 0;
-            border-radius: 4px;
-            background: transparent;
-        }
-        .print-option-card:hover { border: 0; background: #fff; }
-        .print-option-card.active { border: 0; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
-        .print-option-card input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
-        .print-option-card span { color: #525252; font-size: 12px; }
-        .print-option-card.active span { color: #1268d3; font-weight: 600; }
-        .print-row-3 { gap: 10px; }
-        .print-row-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-        .print-field-label { margin-bottom: 5px; color: #737373; font-size: 11px; }
-        .print-layout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); height: 34px; box-sizing: border-box; }
-        .print-preview-wrap { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 10px; }
-        .print-preview-caption { color: #737373; font-size: 11px; }
-        .print-preview-box {
-            min-height: 0;
-            padding: 8px 10px;
-            border: 0;
-            border-left: 2px solid #1677ff;
-            border-radius: 0;
-            background: #f7f8fa;
-            font-size: 13px;
-            line-height: 1.5;
-        }
-        .swal2-popup.print-dialog-popup .swal2-actions { width: 100%; justify-content: flex-end; margin-top: 14px !important; }
-        .swal2-popup.print-dialog-popup .swal2-confirm,
-        .swal2-popup.print-dialog-popup .swal2-cancel { min-height: 34px; padding: 6px 18px !important; border-radius: 5px !important; }
-        .swal2-popup.print-dialog-popup .swal2-cancel { background: #eef0f2 !important; color: #333 !important; }
-        body.swal2-shown .zujuanjs-float-print-btn { display: none !important; }
-
-        @media (max-width: 620px) {
-            .swal2-popup.print-dialog-popup { padding: 16px 14px 12px !important; }
-            .print-row-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-            .print-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-            .print-row-3 .print-field:first-child { grid-column: 1 / -1; }
-        }
-        @media (max-width: 390px) {
-            .print-option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-            .print-preview-wrap { grid-template-columns: 1fr; gap: 5px; }
-            .print-dialog-section { padding-top: 9px; padding-bottom: 9px; }
-        }
-
-        /* 预览遮罩层 */
-        #zujuanjs-preview-overlay {
-            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 100000; background: #000;
-        }
-        #zujuanjs-preview-overlay iframe { width: 100%; height: 100%; border: none; }
-    `);
-
-    class PaperPrinter {
-        constructor() { this.init(); }
-
-        init() {
-            this.applyFont();
-            this.autoCheckIn();
-            this.createFloatingButton();
-            if (document.body) this.startAdRemover();
-            else document.addEventListener('DOMContentLoaded', () => this.startAdRemover());
-
-            window.addEventListener('message', (e) => {
-                if (e.data && e.data.type === 'closeZujuanPreview') {
-                    const overlay = document.getElementById('zujuanjs-preview-overlay');
-                    if (overlay) overlay.remove();
-                } else if (e.data && e.data.type === 'saveZujuanPreviewPreference') {
-                    if (e.data.key === 'previewLayout' && ['single', 'double'].includes(e.data.value)) {
-                        GM_setValue('previewLayout', e.data.value);
-                    }
-                    if (e.data.key === 'previewZoom' && (e.data.value === 'auto' || /^\d+(\.\d+)?$/.test(e.data.value))) {
-                        GM_setValue('previewZoom', e.data.value);
-                    }
-                    if (e.data.key === 'editorPanelWidth' && /^\d+(\.\d+)?$/.test(e.data.value)) {
-                        GM_setValue('editorPanelWidth', Math.max(280, Math.min(520, Number(e.data.value))));
-                    }
-                    if (e.data.key === 'editorPanelTab' && ['document', 'page'].includes(e.data.value)) {
-                        GM_setValue('editorPanelTab', e.data.value);
-                    }
-                    if (e.data.key === 'editorOpen' && ['true', 'false'].includes(e.data.value)) {
-                        GM_setValue('editorOpen', e.data.value === 'true');
-                    }
-                } else if (e.data && e.data.type === 'saveZujuanPrintSettings') {
-                    this.savePreviewSettings(e.data.settings);
-                } else if (e.data && e.data.type === 'rebuildZujuanPreview') {
-                    this.openPreviewWithSettings(e.data.settings);
-                }
-            });
-        }
-
-        applyFont() {
-            if (Config.fontMode === 'custom') GM_addStyle(`body, * { font-family: ${Config.customFontFamily} !important; }`);
-        }
-
-        getPaperTitle() {
-            const selectors = ['.paper-title', '.title-box', 'h1', '.exam-title', '.paper-name'];
-            for (const sel of selectors) {
-                const el = document.querySelector(sel);
-                if (el && el.textContent.trim()) return el.textContent.trim().replace(/\s+/g, ' ');
-            }
-            return '试卷';
-        }
-
-        autoCheckIn() {
-            setTimeout(() => {
-                const signedInLink = document.querySelector('.user-assets-box a.assets-method[href="/score_task/"]');
-                if (signedInLink && signedInLink.textContent.trim() !== '已签到') {
-                    document.querySelector('a.sign-in-btn')?.click();
-                    document.querySelector('a.day-sign-in')?.click();
-                }
-            }, 2500);
-        }
-
-        createFloatingButton() {
-            if (document.getElementById('zujuanjs-float-print-btn')) return;
-            const btn = document.createElement('button');
-            btn.id = 'zujuanjs-float-print-btn';
-            btn.className = 'zujuanjs-float-print-btn';
-            btn.setAttribute('aria-label', '打开试卷打印预览');
-            btn.innerHTML = `
-                <span class="zujuanjs-float-print-btn-icon" aria-hidden="true">
-                    <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor"><path d="M5 1a2 2 0 0 0-2 2v2h2V3h6v2h2V3a2 2 0 0 0-2-2H5Z"/><path d="M4 10h8v5H4v-5Zm1 1v3h6v-3H5Z"/><path d="M2 5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1v-4h10v4h1a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H2Zm11 2.25a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Z"/></svg>
-                </span>
-                <span class="zujuanjs-float-print-btn-text">打印试卷</span>`;
-            btn.onclick = (e) => { e.preventDefault(); this.showPrintDialog(); };
-            document.body.appendChild(btn);
-        }
-
-        startAdRemover() {
-            const observer = new MutationObserver(() => {
-                Config.adSelectors.forEach(sel => document.querySelector(sel)?.remove());
-            });
-            observer.observe(document.body, { childList: true, subtree: true });
-        }
-
-        getFontOptions() {
-            return [
-                { value: '"Times New Roman", SimSun, "Songti SC", serif', text: '宋体 + 新罗马' },
-                { value: 'SimSun, "Songti SC", serif', text: '宋体' },
-                { value: '"Microsoft YaHei", "PingFang SC", sans-serif', text: '微软雅黑' },
-                { value: 'SimHei, "PingFang SC", sans-serif', text: '黑体' },
-                { value: 'KaiTi, "Songti SC", serif', text: '楷体' },
-                { value: 'FangSong, "Songti SC", serif', text: '仿宋' },
-                { value: '"Noto Serif SC", "Times New Roman", serif', text: '思源宋体' },
-                { value: '"Noto Sans SC", "PingFang SC", sans-serif', text: '思源黑体' }
-            ];
-        }
-
-        getSizeOptions() {
-            return [
-                { value: '14px', text: '14px' }, { value: '15px', text: '15px' },
-                { value: '16px', text: '16px' }, { value: '17px', text: '17px' },
-                { value: '18px', text: '18px' }, { value: '20px', text: '20px' }, { value: '22px', text: '22px' }
-            ];
-        }
-
-        getLineHeightOptions() {
-            return [
-                { value: '1.2', text: '1.2 · 紧凑' }, { value: '1.35', text: '1.35' },
-                { value: '1.5', text: '1.5 · 标准' }, { value: '1.75', text: '1.75' }, { value: '2.0', text: '2.0 · 宽松' }
-            ];
-        }
-
-        getPageSizeOptions() {
-            return [
-                { value: '10px', text: '10px' }, { value: '12px', text: '12px' },
-                { value: '14px', text: '14px' }, { value: '16px', text: '16px' }, { value: '18px', text: '18px' }
-            ];
-        }
-
-        getBoldOptions() {
-            return [{ value: 'false', text: '不加粗' }, { value: 'true', text: '加粗' }];
-        }
-
-        escapeAttribute(value) {
-            return String(value)
-                .replace(/&/g, '&amp;')
-                .replace(/"/g, '&quot;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
-        }
-
-        renderSelect(id, options, defaultValue) {
-            let allOptions = options.slice();
-            const exists = allOptions.some(o => o.value === defaultValue);
-            if (!exists && defaultValue !== undefined && defaultValue !== '') {
-                allOptions.unshift({ value: defaultValue, text: '自定义' });
-            }
-            const selected = allOptions.find(o => o.value === defaultValue) || allOptions[0];
-            const escapeAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            const optsHtml = allOptions.map(o =>
-                `<div class="print-custom-select-option${o.value === selected.value ? ' selected' : ''}" data-value="${escapeAttr(o.value)}">${o.text}</div>`
-            ).join('');
-            return `
-                <div class="print-custom-select" id="${id}" data-value="${escapeAttr(selected.value)}">
-                    <div class="print-custom-select-trigger"><span>${selected.text}</span><div class="print-custom-select-arrow"></div></div>
-                    <div class="print-custom-select-dropdown">${optsHtml}</div>
-                </div>`;
-        }
-
-        initSelect(id, onChange) {
-            const select = document.getElementById(id);
-            if (!select) return;
-            const trigger = select.querySelector('.print-custom-select-trigger');
-            const options = select.querySelectorAll('.print-custom-select-option');
-
-            trigger.addEventListener('click', (e) => {
-                e.stopPropagation();
-                document.querySelectorAll('.print-custom-select.open').forEach(s => { if (s !== select) s.classList.remove('open'); });
-                select.classList.toggle('open');
-            });
-
-            options.forEach(opt => {
-                opt.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const value = opt.dataset.value;
-                    options.forEach(o => o.classList.remove('selected'));
-                    opt.classList.add('selected');
-                    select.dataset.value = value;
-                    trigger.querySelector('span').textContent = opt.textContent;
-                    select.classList.remove('open');
-                    if (onChange) onChange(value);
-                });
-            });
-        }
-
-        showPrintDialogLegacy() {
-            const savedFont = GM_getValue('questionFont', '"Times New Roman", SimSun, "Songti SC", serif');
-            const savedSize = GM_getValue('questionSize', '16px');
-            const savedLineHeight = GM_getValue('questionLineHeight', '1.5');
-            const savedPageFont = GM_getValue('pageFont', savedFont);
-            const savedPageSize = GM_getValue('pageSize', '12px');
-            const savedPageBold = String(GM_getValue('pageBold', true));
-            const savedMode = GM_getValue('printMode', 'q');
-            const savedMargins = GM_getValue('pageMargins', '18,15,22,15');
-            const savedQuestionSpacing = String(GM_getValue('questionSpacing', '10'));
-            const savedPreviewLayout = GM_getValue('previewLayout', 'double');
-            const savedPreviewZoom = String(GM_getValue('previewZoom', 'auto'));
-            const defaultTitle = this.getPaperTitle();
-
-            const fontOptions = this.getFontOptions();
-            const sizeOptions = this.getSizeOptions();
-            const lineHeightOptions = this.getLineHeightOptions();
-            const pageSizeOptions = this.getPageSizeOptions();
-            const boldOptions = this.getBoldOptions();
-
-            const modeOptions = [
-                { value: 'q', text: '仅试题' },
-                { value: 'qa', text: '试题与答案' },
-                { value: 'qe', text: '答案附末尾' },
-                { value: 'a', text: '仅答案' }
-            ];
-            const marginOptions = [
-                { value: '12,12,18,12', text: '紧凑' },
-                { value: '18,15,22,15', text: '标准' },
-                { value: '22,18,26,18', text: '宽松' }
-            ];
-            const spacingOptions = [
-                { value: '4', text: '4px 紧凑' },
-                { value: '10', text: '10px 标准' },
-                { value: '16', text: '16px' },
-                { value: '22', text: '22px 宽松' }
-            ];
-            const zoomOptions = [
-                { value: 'auto', text: '自动适应' },
-                { value: '0.65', text: '65%' },
-                { value: '0.8', text: '80%' },
-                { value: '1', text: '100%' }
-            ];
-
-            const closeAllSelects = (e) => {
-                if (!e.target.closest('.print-custom-select')) {
-                    document.querySelectorAll('.print-custom-select.open').forEach(s => s.classList.remove('open'));
-                }
-            };
-
-            Swal.fire({
-                title: '打印设置',
-                width: 700,
-                customClass: { popup: 'print-dialog-popup' },
-                confirmButtonColor: '#1677ff',
-                cancelButtonColor: '#d9d9d9',
-                html: `
-                    <div class="print-dialog-container">
-                        <div class="print-dialog-section">
-                            <label class="print-dialog-label">试卷标题</label>
-                            <input type="text" id="print-title-input" class="print-dialog-input" value="${this.escapeAttribute(defaultTitle)}" placeholder="留空则不显示标题">
-                        </div>
-
-                        <div class="print-dialog-section">
-                            <label class="print-dialog-label">打印内容</label>
-                            <div class="print-option-grid" id="print-mode-grid">
-                                ${modeOptions.map(m => `
-                                    <label class="print-option-card${m.value === savedMode ? ' active' : ''}">
-                                        <input type="radio" name="printMode" value="${m.value}" ${m.value === savedMode ? 'checked' : ''}>
-                                        <span>${m.text}</span>
-                                    </label>`).join('')}
-                            </div>
-                        </div>
-
-                        <div class="print-dialog-section">
-                            <label class="print-dialog-label">正文样式</label>
-                            <div class="print-row-3">
-                                <div class="print-field">
-                                    <div class="print-field-label">字体</div>
-                                    ${this.renderSelect('print-font-select', fontOptions, savedFont)}
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">字号</div>
-                                    ${this.renderSelect('print-size-select', sizeOptions, savedSize)}
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">行距</div>
-                                    ${this.renderSelect('print-lineheight-select', lineHeightOptions, savedLineHeight)}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="print-dialog-section">
-                            <label class="print-dialog-label">页面排版</label>
-                            <div class="print-row-4">
-                                <div class="print-field">
-                                    <div class="print-field-label">预览排布</div>
-                                    <div class="print-option-grid print-layout-grid" id="print-layout-grid">
-                                        <label class="print-option-card${savedPreviewLayout === 'single' ? ' active' : ''}">
-                                            <input type="radio" name="previewLayout" value="single" ${savedPreviewLayout === 'single' ? 'checked' : ''}>
-                                            <span>单页</span>
-                                        </label>
-                                        <label class="print-option-card${savedPreviewLayout === 'double' ? ' active' : ''}">
-                                            <input type="radio" name="previewLayout" value="double" ${savedPreviewLayout === 'double' ? 'checked' : ''}>
-                                            <span>双页</span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">预览缩放</div>
-                                    ${this.renderSelect('print-zoom-select', zoomOptions, savedPreviewZoom)}
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">页边距</div>
-                                    ${this.renderSelect('print-margin-select', marginOptions, savedMargins)}
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">题间距</div>
-                                    ${this.renderSelect('print-spacing-select', spacingOptions, savedQuestionSpacing)}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="print-dialog-section">
-                            <label class="print-dialog-label">页码样式</label>
-                            <div class="print-row-3">
-                                <div class="print-field">
-                                    <div class="print-field-label">字体</div>
-                                    ${this.renderSelect('print-pagefont-select', fontOptions, savedPageFont)}
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">字号</div>
-                                    ${this.renderSelect('print-pagesize-select', pageSizeOptions, savedPageSize)}
-                                </div>
-                                <div class="print-field">
-                                    <div class="print-field-label">字重</div>
-                                    ${this.renderSelect('print-pagebold-select', boldOptions, savedPageBold)}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="print-dialog-section">
-                            <div class="print-preview-wrap">
-                                <span class="print-preview-caption">样例</span>
-                                <div class="print-preview-box" id="print-preview">
-                                    1.&emsp;已知函数 f(x) = ax² + bx + c (a ≠ 0)，在区间 [1, 5] 上单调递增。
-                                </div>
-                            </div>
-                        </div>
-                    </div>`,
-                confirmButtonText: '进入A4预览',
-                showCancelButton: true,
-                cancelButtonText: '取消',
-                didOpen: () => {
-                    const preview = document.getElementById('print-preview');
-                    const updatePreview = () => {
-                        const fontSelect = document.getElementById('print-font-select');
-                        const sizeSelect = document.getElementById('print-size-select');
-                        const lhSelect = document.getElementById('print-lineheight-select');
-                        const font = fontSelect ? fontSelect.dataset.value : savedFont;
-                        const size = sizeSelect ? sizeSelect.dataset.value : savedSize;
-                        const lh = lhSelect ? lhSelect.dataset.value : savedLineHeight;
-                        preview.style.fontFamily = font;
-                        preview.style.fontSize = size;
-                        preview.style.lineHeight = lh;
-                    };
-
-                    this.initSelect('print-font-select', () => updatePreview());
-                    this.initSelect('print-size-select', () => updatePreview());
-                    this.initSelect('print-lineheight-select', () => updatePreview());
-                    this.initSelect('print-pagefont-select');
-                    this.initSelect('print-pagesize-select');
-                    this.initSelect('print-pagebold-select');
-                    this.initSelect('print-zoom-select');
-                    this.initSelect('print-margin-select');
-                    this.initSelect('print-spacing-select');
-
-                    ['print-mode-grid', 'print-layout-grid'].forEach(gridId => {
-                        const grid = document.getElementById(gridId);
-                        grid?.querySelectorAll('.print-option-card').forEach(card => {
-                            card.addEventListener('click', () => {
-                                grid.querySelectorAll('.print-option-card').forEach(c => c.classList.remove('active'));
-                                card.classList.add('active');
-                            });
-                        });
-                    });
-
-                    document.addEventListener('click', closeAllSelects);
-                    updatePreview();
-                },
-                willClose: () => {
-                    document.removeEventListener('click', closeAllSelects);
-                },
-                preConfirm: () => ({
-                    mode: document.querySelector('input[name="printMode"]:checked')?.value || 'q',
-                    font: document.getElementById('print-font-select')?.dataset.value || savedFont,
-                    size: document.getElementById('print-size-select')?.dataset.value || savedSize,
-                    lineHeight: document.getElementById('print-lineheight-select')?.dataset.value || savedLineHeight,
-                    title: document.getElementById('print-title-input').value.trim(),
-                    pageFont: document.getElementById('print-pagefont-select')?.dataset.value || savedPageFont,
-                    pageSize: document.getElementById('print-pagesize-select')?.dataset.value || savedPageSize,
-                    pageBold: document.getElementById('print-pagebold-select')?.dataset.value === 'true',
-                    pageMargins: document.getElementById('print-margin-select')?.dataset.value || savedMargins,
-                    questionSpacing: document.getElementById('print-spacing-select')?.dataset.value || savedQuestionSpacing,
-                    previewLayout: document.querySelector('input[name="previewLayout"]:checked')?.value || savedPreviewLayout,
-                    previewZoom: document.getElementById('print-zoom-select')?.dataset.value || savedPreviewZoom
-                })
-            }).then(async res => {
-                if (!res.isConfirmed) return;
-                const { mode, font, size, lineHeight, title, pageFont, pageSize, pageBold, pageMargins, questionSpacing, previewLayout, previewZoom } = res.value;
-                GM_setValue('questionFont', font);
-                GM_setValue('questionSize', size);
-                GM_setValue('questionLineHeight', lineHeight);
-                GM_setValue('pageFont', pageFont || font);
-                GM_setValue('pageSize', pageSize || '12px');
-                GM_setValue('pageBold', pageBold);
-                GM_setValue('printMode', mode);
-                GM_setValue('pageMargins', pageMargins);
-                GM_setValue('questionSpacing', questionSpacing);
-                GM_setValue('previewLayout', previewLayout);
-                GM_setValue('previewZoom', previewZoom);
-
-                const includeQuestions = mode !== 'a';
-                const includeAnswers = mode === 'qa' || mode === 'a';
-                const answersAtEnd = mode === 'qe';
-
-                if (includeAnswers || answersAtEnd) {
-                    Swal.fire({ title: '请稍候', text: '正在准备答案解析...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
-                    this.triggerShowAnswers();
-                    await this.waitForImages();
-                    Swal.close();
-                }
-
-                const htmlContent = this.generatePreviewHTML(
-                    includeQuestions,
-                    includeAnswers,
-                    answersAtEnd,
-                    font,
-                    size,
-                    lineHeight,
-                    title,
-                    pageFont || font,
-                    pageSize || '12px',
-                    pageBold,
-                    { pageMargins, questionSpacing, previewLayout, previewZoom }
-                );
-                this.openPreview(htmlContent);
-            });
-        }
-
-        getPreviewSettings(overrides = {}) {
-            const has = key => Object.prototype.hasOwnProperty.call(overrides, key);
-            const font = has('font') ? overrides.font : GM_getValue('questionFont', '"Times New Roman", SimSun, "Songti SC", serif');
+  // src/crawler/nuxt-extractor.js
+  var CHINESE_DIGITS = ["", "\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u4E03", "\u516B", "\u4E5D"];
+  function numberToChinese(num) {
+    const value = Math.max(0, Math.floor(Number(num) || 0));
+    if (value === 0) return "\u96F6";
+    const hundreds = Math.floor(value / 100);
+    const tens = Math.floor(value % 100 / 10);
+    const ones = value % 10;
+    let out = "";
+    if (hundreds > 0) out += `${CHINESE_DIGITS[hundreds]}\u767E`;
+    if (tens > 0) {
+      out += tens === 1 && hundreds === 0 ? "\u5341" : `${CHINESE_DIGITS[tens]}\u5341`;
+    } else if (hundreds > 0 && ones > 0) {
+      out += "\u96F6";
+    }
+    if (ones > 0) out += CHINESE_DIGITS[ones];
+    return out;
+  }
+  function findPaperInVueTree(vm, depth = 0) {
+    if (!vm || depth > 10) return null;
+    if (vm.paper && Array.isArray(vm.paper.quesList) && vm.paper.quesList.length > 0) {
+      return {
+        paper: vm.paper,
+        bankId: vm.bankId || vm.paper.bankId || "",
+        source: "vue-vm"
+      };
+    }
+    const children = vm.$children || [];
+    for (const child of children) {
+      const found = findPaperInVueTree(child, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  function extractPaperFromDom(doc, url) {
+    if (!doc) return null;
+    const items = Array.from(doc.querySelectorAll(".detail-ques-list .index-list"));
+    if (!items.length) return null;
+    const identity = parsePaperIdentityFromUrl(url);
+    const title = doc.querySelector(".paper-detail-title, .paper-title, h1")?.textContent?.trim() || doc.title.replace(/-组卷网$/, "").trim() || "\u8BD5\u5377";
+    let currentTypeName = "\u8BD5\u9898";
+    let currentTypeId = 1;
+    const quesList = [];
+    items.forEach((node, index) => {
+      const titleEl = node.querySelector(".title");
+      if (titleEl && titleEl.textContent.trim()) {
+        currentTypeName = titleEl.textContent.trim().replace(/^[一二三四五六七八九十百]+、\s*/, "");
+        currentTypeId += 1;
+      }
+      const bodyEl = node.querySelector(".ques-body");
+      if (!bodyEl) return;
+      quesList.push({
+        id: index + 1,
+        qbmId: "",
+        quesBody: bodyEl.innerHTML,
+        quesAnswer: "",
+        quesParse: "",
+        frontExplain: "",
+        afterExplain: "",
+        quesType: { id: currentTypeId, name: currentTypeName },
+        quesDiff: { name: "" },
+        quesDiffValue: 0,
+        categoriesInfo: "",
+        from: ""
+      });
+    });
+    if (!quesList.length) return null;
+    return {
+      paper: {
+        id: Number(identity.paperId) || 0,
+        bankId: Number(identity.bankId) || 0,
+        title,
+        quesCount: quesList.length,
+        quesList
+      },
+      bankId: identity.bankId,
+      source: "dom-fallback"
+    };
+  }
+  function extractRawPaperPayload(win = globalThis.window, doc = globalThis.document) {
+    const url = win?.location?.href || "";
+    const urlIdentity = parsePaperIdentityFromUrl(url);
+    const nuxtRoot = doc?.querySelector?.("#__nuxt")?.__vue__;
+    const fromVue = findPaperInVueTree(nuxtRoot);
+    if (fromVue) {
+      if (!urlIdentity.paperId || String(fromVue.paper.id) === String(urlIdentity.paperId)) {
+        return fromVue;
+      }
+    }
+    const nuxtDataList = win?.__NUXT__?.data;
+    if (Array.isArray(nuxtDataList)) {
+      for (const entry of nuxtDataList) {
+        if (entry?.paper && Array.isArray(entry.paper.quesList) && entry.paper.quesList.length > 0) {
+          if (!urlIdentity.paperId || String(entry.paper.id) === String(urlIdentity.paperId)) {
             return {
-                mode: has('mode') ? overrides.mode : GM_getValue('printMode', 'q'),
-                font,
-                size: has('size') ? overrides.size : GM_getValue('questionSize', '16px'),
-                lineHeight: has('lineHeight') ? overrides.lineHeight : GM_getValue('questionLineHeight', '1.5'),
-                title: has('title') ? overrides.title : this.getPaperTitle(),
-                titleSize: has('titleSize') ? overrides.titleSize : GM_getValue('titleSize', '24px'),
-                pageFont: has('pageFont') ? overrides.pageFont : GM_getValue('pageFont', font),
-                pageSize: has('pageSize') ? overrides.pageSize : GM_getValue('pageSize', '12px'),
-                pageBold: has('pageBold') ? String(overrides.pageBold) !== 'false' : String(GM_getValue('pageBold', true)) !== 'false',
-                showPageNumber: has('showPageNumber') ? Boolean(overrides.showPageNumber) : Boolean(GM_getValue('showPageNumber', true)),
-                pageMargins: has('pageMargins') ? overrides.pageMargins : GM_getValue('pageMargins', '18,15,22,15'),
-                layoutPreset: has('layoutPreset') ? overrides.layoutPreset : GM_getValue('layoutPreset', 'exam'),
-                questionSpacing: has('questionSpacing') ? overrides.questionSpacing : GM_getValue('questionSpacing', '10'),
-                previewLayout: has('previewLayout') ? overrides.previewLayout : GM_getValue('previewLayout', 'double'),
-                previewZoom: has('previewZoom') ? overrides.previewZoom : GM_getValue('previewZoom', 'auto'),
-                paragraphSpacing: has('paragraphSpacing') ? overrides.paragraphSpacing : GM_getValue('paragraphSpacing', '8'),
-                contentAlign: has('contentAlign') ? overrides.contentAlign : GM_getValue('contentAlign', 'left'),
-                numberGap: has('numberGap') ? overrides.numberGap : GM_getValue('numberGap', '0.55'),
-                answerRowHeight: has('answerRowHeight') ? overrides.answerRowHeight : GM_getValue('answerRowHeight', '1.8'),
-                pageGap: has('pageGap') ? overrides.pageGap : GM_getValue('pageGap', '20'),
-                editorPanelWidth: has('editorPanelWidth') ? overrides.editorPanelWidth : GM_getValue('editorPanelWidth', '340'),
-                editorPanelTab: has('editorPanelTab') ? overrides.editorPanelTab : GM_getValue('editorPanelTab', 'document'),
-                editorOpen: has('editorOpen') ? Boolean(overrides.editorOpen) : String(GM_getValue('editorOpen', true)) !== 'false',
-                documentEdits: has('documentEdits') && overrides.documentEdits && typeof overrides.documentEdits === 'object'
-                    ? overrides.documentEdits
-                    : {},
-                readingAnchor: has('readingAnchor') && overrides.readingAnchor && typeof overrides.readingAnchor === 'object'
-                    ? overrides.readingAnchor
-                    : null
+              paper: entry.paper,
+              bankId: entry.bankId || entry.paper.bankId || urlIdentity.bankId,
+              source: "nuxt-ssr"
             };
+          }
         }
+      }
+    }
+    if (fromVue) return fromVue;
+    return extractPaperFromDom(doc, url);
+  }
+  function normalizePaperData(rawPaper, meta = {}) {
+    const quesList = Array.isArray(rawPaper?.quesList) ? rawPaper.quesList : [];
+    const formulaRegistry = collectFormulaRegistry(quesList);
+    const sections = [];
+    let currentSection = null;
+    let sectionCounter = 0;
+    quesList.forEach((rawQuestion, idx) => {
+      const typeId = rawQuestion?.quesType?.id ?? `type-${idx}`;
+      const typeName = rawQuestion?.quesType?.name || "\u8BD5\u9898";
+      if (!currentSection || currentSection.typeId !== typeId) {
+        sectionCounter += 1;
+        const chineseNumber = numberToChinese(sectionCounter);
+        currentSection = {
+          index: sectionCounter,
+          chineseNumber,
+          typeId,
+          typeName,
+          title: `${chineseNumber}\u3001${typeName}`,
+          questions: []
+        };
+        sections.push(currentSection);
+      }
+      currentSection.questions.push({
+        index: idx + 1,
+        id: rawQuestion.id ?? idx + 1,
+        qbmId: rawQuestion.qbmId || "",
+        typeId,
+        typeName,
+        diffName: rawQuestion?.quesDiff?.name || "",
+        diffValue: rawQuestion.quesDiffValue ?? null,
+        categoriesInfo: rawQuestion.categoriesInfo || "",
+        from: rawQuestion.from || "",
+        frontExplain: rawQuestion.frontExplain || "",
+        afterExplain: rawQuestion.afterExplain || "",
+        bodyHtml: rawQuestion.quesBody || "",
+        answerHtml: rawQuestion.quesAnswer || "",
+        parseHtml: rawQuestion.quesParse || ""
+      });
+    });
+    let mathmlCount = 0;
+    let latexCount = 0;
+    for (const item of formulaRegistry.values()) {
+      if (item.mathml) mathmlCount += 1;
+      if (item.latex) latexCount += 1;
+    }
+    const answersAvailable = quesList.filter((q) => Boolean(q.quesAnswer || q.quesParse)).length;
+    return {
+      paperId: String(rawPaper?.id || meta.paperId || ""),
+      bankId: String(rawPaper?.bankId || meta.bankId || ""),
+      source: meta.source || "unknown",
+      title: String(rawPaper?.title || "\u8BD5\u5377").trim(),
+      year: rawPaper?.year || "",
+      grade: rawPaper?.grade?.name || "",
+      area: rawPaper?.area?.name || "",
+      paperType: rawPaper?.paperType?.name || "",
+      time: rawPaper?.time || "",
+      questionCount: quesList.length,
+      answersAvailable,
+      formulaStats: {
+        uniqueFormulas: formulaRegistry.size,
+        mathmlCount,
+        latexCount
+      },
+      sections,
+      formulaRegistry
+    };
+  }
+  function crawlCurrentMobilePaper(win = globalThis.window, doc = globalThis.document) {
+    const payload = extractRawPaperPayload(win, doc);
+    if (!payload) return null;
+    return normalizePaperData(payload.paper, {
+      bankId: payload.bankId,
+      source: payload.source
+    });
+  }
 
-        savePreviewSettings(settings = {}) {
-            const allowed = [
-                'mode', 'font', 'size', 'lineHeight', 'titleSize', 'pageFont', 'pageSize', 'pageBold',
-                'showPageNumber', 'pageMargins', 'layoutPreset', 'questionSpacing', 'previewLayout', 'previewZoom',
-                'paragraphSpacing', 'contentAlign', 'numberGap', 'answerRowHeight', 'pageGap',
-                'editorPanelWidth', 'editorPanelTab', 'editorOpen'
-            ];
-            allowed.forEach(key => {
-                if (!Object.prototype.hasOwnProperty.call(settings, key)) return;
-                GM_setValue(key === 'mode' ? 'printMode' : key, settings[key]);
+  // src/crawler/spa-observer.js
+  function observeSpaNavigation(callback) {
+    let lastHref = window.location.href;
+    let debounceTimer = null;
+    const notify = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        const current = window.location.href;
+        if (current !== lastHref) {
+          lastHref = current;
+        }
+        callback(current);
+      }, 180);
+    };
+    const originalPush = history.pushState;
+    const originalReplace = history.replaceState;
+    history.pushState = function patchedPushState(...args) {
+      const result = originalPush.apply(this, args);
+      notify();
+      return result;
+    };
+    history.replaceState = function patchedReplaceState(...args) {
+      const result = originalReplace.apply(this, args);
+      notify();
+      return result;
+    };
+    window.addEventListener("popstate", notify);
+    const observer = new MutationObserver(() => {
+      if (window.location.href !== lastHref) {
+        notify();
+      }
+    });
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => {
+      history.pushState = originalPush;
+      history.replaceState = originalReplace;
+      window.removeEventListener("popstate", notify);
+      observer.disconnect();
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
+  }
+
+  // src/protocol/alicfw.js
+  var ALICFW_XOR_MASK = 1328233025;
+  var ALICFW_SEED_MOD = 2061440;
+  var ALICFW_VERSION = "v1.200309.1";
+  function multiplyUint32(left, right) {
+    const low = (left & 65535) * right;
+    const high = ((left >>> 16) * right & 65535) << 16;
+    return low + high & 4294967295;
+  }
+  function murmur3Hash32(input, seed) {
+    const text = String(input);
+    let state = seed >>> 0;
+    const constOne = 3432918353;
+    const constTwo = 461845907;
+    const remainder = text.length & 3;
+    const fullBytes = text.length - remainder;
+    let offset = 0;
+    while (offset < fullBytes) {
+      let chunk = text.charCodeAt(offset) & 255 | (text.charCodeAt(offset + 1) & 255) << 8 | (text.charCodeAt(offset + 2) & 255) << 16 | (text.charCodeAt(offset + 3) & 255) << 24;
+      offset += 4;
+      chunk = multiplyUint32(chunk, constOne);
+      chunk = chunk << 15 | chunk >>> 17;
+      chunk = multiplyUint32(chunk, constTwo);
+      state ^= chunk;
+      state = state << 13 | state >>> 19;
+      const mixed = multiplyUint32(state, 5);
+      state = (mixed & 65535) + 27492 + (((mixed >>> 16) + 58964 & 65535) << 16);
+    }
+    let tail = 0;
+    if (remainder === 3) {
+      tail ^= (text.charCodeAt(offset + 2) & 255) << 16;
+    }
+    if (remainder >= 2) {
+      tail ^= (text.charCodeAt(offset + 1) & 255) << 8;
+    }
+    if (remainder >= 1) {
+      tail ^= text.charCodeAt(offset) & 255;
+      tail = multiplyUint32(tail, constOne);
+      tail = tail << 15 | tail >>> 17;
+      tail = multiplyUint32(tail, constTwo);
+      state ^= tail;
+    }
+    state ^= text.length;
+    state ^= state >>> 16;
+    state = multiplyUint32(state, 2246822507);
+    state ^= state >>> 13;
+    state = multiplyUint32(state, 3266489909);
+    state ^= state >>> 16;
+    return state >>> 0;
+  }
+  function parseAlicfwChallenge(html) {
+    if (typeof html !== "string" || !html.includes("parm_0") || !html.includes("parm_1")) {
+      return null;
+    }
+    const paramZero = html.match(/name=["']parm_0["'][^>]*value=\s*["']?(\d+)["']?/i)?.[1];
+    const paramOne = html.match(/name=["']parm_1["'][^>]*value=\s*["']?(\d+)["']?/i)?.[1];
+    if (!paramZero || !paramOne) return null;
+    return { paramZero, paramOne };
+  }
+  function buildAlicfwCookies(challenge, host, viewport = {}) {
+    const width = Math.max(320, Math.round(Number(viewport.width) || 1440));
+    const height = Math.max(480, Math.round(Number(viewport.height) || 900));
+    const maskedWidth = (width ^ ALICFW_XOR_MASK) >>> 0;
+    const maskedHeight = (height ^ ALICFW_XOR_MASK) >>> 0;
+    const payload = `${host}&${challenge.paramZero}&${challenge.paramOne}&${maskedWidth}&${maskedHeight}`;
+    const seed = Number(challenge.paramOne) % ALICFW_SEED_MOD;
+    const digest = murmur3Hash32(payload, seed);
+    const rawToken = `${digest}|${challenge.paramOne}|${maskedWidth}|${maskedHeight}`;
+    return {
+      alicfw: encodeURIComponent(rawToken),
+      alicfw_gfver: ALICFW_VERSION
+    };
+  }
+  function isWafSliderPage(html) {
+    if (typeof html !== "string") return false;
+    return html.includes("aliyun_waf_aa") || html.includes("aliyunCaptcha") || html.includes("\u6ED1\u52A8\u9A8C\u8BC1\u9875\u9762");
+  }
+
+  // src/crawler/protocol-browser.js
+  var COOKIE_CACHE_KEY = "protocolCookieCache";
+  var paperCache = /* @__PURE__ */ new Map();
+  function sliceNuxtExpression(html) {
+    const marker = "window.__NUXT__=";
+    const startIndex = html.indexOf(marker);
+    if (startIndex === -1) return "";
+    const exprStart = startIndex + marker.length;
+    const scriptEnd = html.indexOf("<\/script>", exprStart);
+    if (scriptEnd === -1) return "";
+    return html.slice(exprStart, scriptEnd).trim().replace(/;+$/, "");
+  }
+  function parseNuxtPayloadFromHtmlBrowser(html, fallbackMeta = {}) {
+    const expression = sliceNuxtExpression(String(html || ""));
+    if (!expression) return null;
+    let evaluated;
+    try {
+      const evaluator = new Function(`"use strict"; return (${expression});`);
+      evaluated = evaluator();
+    } catch {
+      return null;
+    }
+    const dataEntries = evaluated?.data;
+    if (!Array.isArray(dataEntries)) return null;
+    for (const entry of dataEntries) {
+      if (entry?.paper && Array.isArray(entry.paper.quesList) && entry.paper.quesList.length > 0) {
+        return {
+          paper: entry.paper,
+          bankId: String(entry.bankId || entry.paper.bankId || fallbackMeta.bankId || ""),
+          paperId: String(entry.paper.id || fallbackMeta.paperId || ""),
+          source: "protocol-gm"
+        };
+      }
+    }
+    return null;
+  }
+  function parseCookieHeader(rawHeader) {
+    const jar = /* @__PURE__ */ new Map();
+    for (const part of String(rawHeader || "").split(";")) {
+      const eqIdx = part.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const key = part.slice(0, eqIdx).trim();
+      const val = part.slice(eqIdx + 1).trim();
+      if (key) jar.set(key, val);
+    }
+    return jar;
+  }
+  function serializeCookieJar(jar) {
+    return Array.from(jar.entries()).map(([key, val]) => `${key}=${val}`).join("; ");
+  }
+  function absorbRawHeaderCookies(jar, rawHeaders) {
+    const lines = String(rawHeaders || "").split(/\r?\n/);
+    for (const line of lines) {
+      if (!/^set-cookie\s*:/i.test(line)) continue;
+      const pair = line.replace(/^set-cookie\s*:/i, "").split(";")[0] || "";
+      const eqIdx = pair.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const key = pair.slice(0, eqIdx).trim();
+      const val = pair.slice(eqIdx + 1).trim();
+      if (key) jar.set(key, val);
+    }
+  }
+  function gmGetText(url, cookieHeader, timeoutMs = 15e3) {
+    return new Promise((resolve, reject) => {
+      if (typeof globalThis.GM_xmlhttpRequest !== "function") {
+        reject(new Error("GM_xmlhttpRequest unavailable"));
+        return;
+      }
+      const headers = {
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+        ...cookieHeader ? { Cookie: cookieHeader } : {}
+      };
+      globalThis.GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        anonymous: true,
+        headers,
+        timeout: timeoutMs,
+        onload(resp) {
+          resolve({
+            status: resp.status,
+            text: resp.responseText || "",
+            responseHeaders: resp.responseHeaders || ""
+          });
+        },
+        onerror() {
+          reject(new Error("\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25"));
+        },
+        ontimeout() {
+          reject(new Error("\u534F\u8BAE\u8BF7\u6C42\u8D85\u65F6"));
+        }
+      });
+    });
+  }
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  async function fetchMobilePaperViaGmProtocol(bankId, paperId, options = {}) {
+    const cleanBankId = String(bankId || "").trim();
+    const cleanPaperId = String(paperId || "").trim();
+    if (!/^\d{1,3}$/.test(cleanBankId) || !/^\d+$/.test(cleanPaperId)) {
+      throw new Error("\u65E0\u6548\u8BD5\u5377\u7F16\u53F7");
+    }
+    const targetUrl = `${MOBILE_ORIGIN}/${cleanBankId}p${cleanPaperId}.html`;
+    const cachedCookie = options.cookie || getValue(COOKIE_CACHE_KEY, "");
+    const jar = parseCookieHeader(cachedCookie);
+    const requestOnce = async () => {
+      const cookieStr = serializeCookieJar(jar);
+      if (typeof options.httpGet === "function") {
+        return options.httpGet(targetUrl, cookieStr);
+      }
+      if (typeof globalThis.GM_xmlhttpRequest === "function") {
+        return gmGetText(targetUrl, cookieStr, options.timeoutMs || 15e3);
+      }
+      if (typeof globalThis.fetch === "function" && globalThis.location?.origin === MOBILE_ORIGIN) {
+        const response = await globalThis.fetch(targetUrl, { credentials: "include" });
+        return {
+          status: response.status,
+          text: await response.text(),
+          responseHeaders: ""
+        };
+      }
+      throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u8DE8\u7AD9\u534F\u8BAE\u8BF7\u6C42");
+    };
+    let result = await requestOnce();
+    absorbRawHeaderCookies(jar, result.responseHeaders);
+    const challenge = parseAlicfwChallenge(result.text);
+    if (challenge) {
+      const computed = buildAlicfwCookies(challenge, new URL(targetUrl).host, {
+        width: globalThis.innerWidth || 1440,
+        height: globalThis.innerHeight || 900
+      });
+      for (const [key, val] of Object.entries(computed)) {
+        jar.set(key, val);
+      }
+      await delay(options.challengeDelayMs ?? 250);
+      result = await requestOnce();
+      absorbRawHeaderCookies(jar, result.responseHeaders);
+    }
+    if (isWafSliderPage(result.text)) {
+      const err = new Error("\u9700\u8981\u5B8C\u6210\u4E00\u6B21\u9A8C\u8BC1\uFF0C\u8BF7\u5207\u6362\u79FB\u52A8\u7248\u6253\u5F00");
+      err.code = "WAF_SLIDER_REQUIRED";
+      throw err;
+    }
+    const payload = parseNuxtPayloadFromHtmlBrowser(result.text, {
+      bankId: cleanBankId,
+      paperId: cleanPaperId
+    });
+    if (!payload) {
+      throw new Error("\u672A\u89E3\u6790\u5230\u8BD5\u5377\u6570\u636E");
+    }
+    const updatedCookies = serializeCookieJar(jar);
+    if (updatedCookies) {
+      setValue(COOKIE_CACHE_KEY, updatedCookies);
+    }
+    return normalizePaperData(payload.paper, {
+      bankId: payload.bankId || cleanBankId,
+      paperId: payload.paperId || cleanPaperId,
+      source: payload.source
+    });
+  }
+  function extractPcDomPaperFallback(doc, rawUrl = "") {
+    if (!doc) return null;
+    const identity = parsePaperIdentityFromDocument(doc, rawUrl);
+    const bodyNodes = Array.from(doc.querySelectorAll(".exam-item__cnt"));
+    if (!bodyNodes.length) return null;
+    const extractCleanHeading = (node) => {
+      if (!node) return "";
+      const clone = node.cloneNode(true);
+      clone.querySelectorAll("button, a, .btn, .tag, .badge, .label, .exam-info, .paper-info, .info-list, ul").forEach((el) => el.remove());
+      return (clone.textContent || "").replace(/\s+/g, " ").trim();
+    };
+    const titleFromDoc = String(doc.title || "").replace(/[-_—|]\s*组卷网.*$/i, "").trim();
+    const headingNode = doc.querySelector(".exam-title h1, .paper-title h1, h1.exam-title, h1.paper-title, h1");
+    const title = extractCleanHeading(headingNode) || titleFromDoc || "\u8BD5\u5377";
+    const quesList = bodyNodes.map((node, idx) => {
+      const itemRoot = node.closest(".exam-item, .ques-item, [quesid]") || node.parentElement;
+      const sectionNode = itemRoot?.closest(".sec-item, .ques-type-box, .sec-list")?.querySelector(".sec-title, .type-title, h2, h3");
+      const sectionTitle = extractCleanHeading(sectionNode).replace(/添加题型下试题/g, "").trim() || "\u8BD5\u9898";
+      const bodyClone = node.cloneNode(true);
+      bodyClone.querySelectorAll(".quesindex, .q-index, .exam-item__idx").forEach((el) => el.remove());
+      const cleanBodyHtml = bodyClone.innerHTML.replace(/^(\s*(?:<(?:p|div|span)\b[^>]*>\s*)*)\d+\s*[\.．、]\s*/i, "$1").trim();
+      return {
+        id: Number(itemRoot?.getAttribute?.("quesid")) || idx + 1,
+        qbmId: "",
+        quesBody: cleanBodyHtml,
+        quesAnswer: "",
+        quesParse: "",
+        frontExplain: "",
+        afterExplain: "",
+        quesType: { id: sectionTitle, name: sectionTitle.replace(/^[一二三四五六七八九十百]+、\s*/, "") || "\u8BD5\u9898" },
+        quesDiff: { name: "" },
+        quesDiffValue: 0,
+        categoriesInfo: "",
+        from: ""
+      };
+    });
+    return normalizePaperData(
+      {
+        id: Number(identity.paperId) || 0,
+        bankId: Number(identity.bankId) || 0,
+        title,
+        quesCount: quesList.length,
+        quesList
+      },
+      {
+        bankId: identity.bankId,
+        paperId: identity.paperId,
+        source: "pc-dom-fallback"
+      }
+    );
+  }
+  async function resolveCurrentPaperMultiStrategy(win = globalThis.window, doc = globalThis.document, options = {}) {
+    const currentUrl = win?.location?.href || "";
+    const identity = parsePaperIdentityFromDocument(doc, currentUrl) || parsePaperIdentityFromUrl(currentUrl);
+    const cacheKey = identity.bankId && identity.paperId ? `${identity.bankId}:${identity.paperId}` : "";
+    const inMemory = crawlCurrentMobilePaper(win, doc);
+    if (inMemory && inMemory.questionCount > 0 && inMemory.source !== "dom-fallback") {
+      if (cacheKey) paperCache.set(cacheKey, inMemory);
+      return inMemory;
+    }
+    if (!options.forceRefresh && cacheKey && paperCache.has(cacheKey)) {
+      return paperCache.get(cacheKey);
+    }
+    if (identity.kind === "paper" && identity.bankId && identity.paperId) {
+      try {
+        const fromProtocol = await fetchMobilePaperViaGmProtocol(identity.bankId, identity.paperId, options);
+        if (fromProtocol && fromProtocol.questionCount > 0) {
+          if (cacheKey) paperCache.set(cacheKey, fromProtocol);
+          return fromProtocol;
+        }
+      } catch (protocolErr) {
+        if (inMemory && inMemory.questionCount > 0) return inMemory;
+        const pcFallback = extractPcDomPaperFallback(doc, currentUrl);
+        if (pcFallback && pcFallback.questionCount > 0) {
+          pcFallback.protocolWarning = protocolErr?.code || protocolErr?.message || "";
+          return pcFallback;
+        }
+        throw protocolErr;
+      }
+    }
+    if (inMemory && inMemory.questionCount > 0) return inMemory;
+    return extractPcDomPaperFallback(doc, currentUrl);
+  }
+
+  // src/crawler/download-interceptor.js
+  var PC_DOWNLOAD_SELECTOR = '[data-btn-type="paperDownload"], .btnTestDown, a[title="\u8BD5\u5377\u4E0B\u8F7D"]';
+  var MOBILE_DOWNLOAD_TEXT_REGEX = /^(?:下载试卷|试卷下载|立即下载|导出试卷)$/;
+  function isInsideStudioUi(element) {
+    return Boolean(element?.closest?.('[id^="xkw-"], .xkw-dock, #xkw-preview-overlay'));
+  }
+  function matchNativeDownloadTrigger(target, hostname = "") {
+    if (!target || typeof target.closest !== "function" || isInsideStudioUi(target)) {
+      return null;
+    }
+    const pcMatch = target.closest(PC_DOWNLOAD_SELECTOR);
+    if (pcMatch && !isInsideStudioUi(pcMatch)) {
+      return pcMatch;
+    }
+    const linkMatch = target.closest('a[href*="/downloadsetting/"], a[href*="/dialog/downloadword"]');
+    if (linkMatch && !isInsideStudioUi(linkMatch)) {
+      return linkMatch;
+    }
+    if (String(hostname).toLowerCase().includes("mzujuan")) {
+      const clickable = target.closest('button, a, [role="button"], .btn, .van-button, .download-btn, .footer-btn, div');
+      if (clickable && !isInsideStudioUi(clickable)) {
+        const text = (clickable.textContent || "").replace(/\s+/g, "").trim();
+        if (text.length > 0 && text.length <= 8 && MOBILE_DOWNLOAD_TEXT_REGEX.test(text)) {
+          return clickable;
+        }
+      }
+    }
+    return null;
+  }
+  function installDownloadInterceptor({ isEnabled, onIntercept, doc = globalThis.document, win = globalThis.window } = {}) {
+    if (!doc) return () => {
+    };
+    const handleClick = (event) => {
+      if (typeof isEnabled === "function" && !isEnabled()) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const trigger = matchNativeDownloadTrigger(event.target, win?.location?.hostname || "");
+      if (!trigger) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") {
+        event.stopImmediatePropagation();
+      }
+      onIntercept?.({ trigger, event });
+    };
+    doc.addEventListener("click", handleClick, true);
+    return () => {
+      doc.removeEventListener("click", handleClick, true);
+    };
+  }
+
+  // src/exporter/zip.js
+  var CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let byte = 0; byte < 256; byte += 1) {
+      let crc = byte;
+      for (let bit = 0; bit < 8; bit += 1) {
+        crc = (crc & 1) !== 0 ? 3988292384 ^ crc >>> 1 : crc >>> 1;
+      }
+      table[byte] = crc >>> 0;
+    }
+    return table;
+  })();
+  var TEXT_ENCODER = new TextEncoder();
+  function crc32(bytes) {
+    let crc = 4294967295;
+    for (let idx = 0; idx < bytes.length; idx += 1) {
+      crc = CRC_TABLE[(crc ^ bytes[idx]) & 255] ^ crc >>> 8;
+    }
+    return (crc ^ 4294967295) >>> 0;
+  }
+  function toBytes(content) {
+    if (content instanceof Uint8Array) return content;
+    if (content instanceof ArrayBuffer) return new Uint8Array(content);
+    return TEXT_ENCODER.encode(String(content ?? ""));
+  }
+  function dosDateTime(date = /* @__PURE__ */ new Date()) {
+    const year = Math.max(1980, date.getFullYear());
+    const dosTime = (date.getHours() & 31) << 11 | (date.getMinutes() & 63) << 5 | date.getSeconds() >> 1 & 31;
+    const dosDate = (year - 1980 & 127) << 9 | (date.getMonth() + 1 & 15) << 5 | date.getDate() & 31;
+    return { dosTime, dosDate };
+  }
+  function createZipBytes(entries = []) {
+    const { dosTime, dosDate } = dosDateTime();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    for (const entry of entries) {
+      const nameBytes = TEXT_ENCODER.encode(entry.name.replace(/^\/+/, ""));
+      const dataBytes = toBytes(entry.data);
+      const checksum = crc32(dataBytes);
+      const size = dataBytes.length;
+      const localHeader = new Uint8Array(30 + nameBytes.length);
+      const localView = new DataView(localHeader.buffer);
+      localView.setUint32(0, 67324752, true);
+      localView.setUint16(4, 20, true);
+      localView.setUint16(6, 2048, true);
+      localView.setUint16(8, 0, true);
+      localView.setUint16(10, dosTime, true);
+      localView.setUint16(12, dosDate, true);
+      localView.setUint32(14, checksum, true);
+      localView.setUint32(18, size, true);
+      localView.setUint32(22, size, true);
+      localView.setUint16(26, nameBytes.length, true);
+      localView.setUint16(28, 0, true);
+      localHeader.set(nameBytes, 30);
+      localParts.push(localHeader, dataBytes);
+      const centralHeader = new Uint8Array(46 + nameBytes.length);
+      const centralView = new DataView(centralHeader.buffer);
+      centralView.setUint32(0, 33639248, true);
+      centralView.setUint16(4, 20, true);
+      centralView.setUint16(6, 20, true);
+      centralView.setUint16(8, 2048, true);
+      centralView.setUint16(10, 0, true);
+      centralView.setUint16(12, dosTime, true);
+      centralView.setUint16(14, dosDate, true);
+      centralView.setUint32(16, checksum, true);
+      centralView.setUint32(20, size, true);
+      centralView.setUint32(24, size, true);
+      centralView.setUint16(28, nameBytes.length, true);
+      centralView.setUint16(30, 0, true);
+      centralView.setUint16(32, 0, true);
+      centralView.setUint16(34, 0, true);
+      centralView.setUint16(36, 0, true);
+      centralView.setUint32(38, 0, true);
+      centralView.setUint32(42, offset, true);
+      centralHeader.set(nameBytes, 46);
+      centralParts.push(centralHeader);
+      offset += localHeader.length + size;
+    }
+    const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+    const eocd = new Uint8Array(22);
+    const eocdView = new DataView(eocd.buffer);
+    eocdView.setUint32(0, 101010256, true);
+    eocdView.setUint16(4, 0, true);
+    eocdView.setUint16(6, 0, true);
+    eocdView.setUint16(8, entries.length, true);
+    eocdView.setUint16(10, entries.length, true);
+    eocdView.setUint32(12, centralSize, true);
+    eocdView.setUint32(16, offset, true);
+    eocdView.setUint16(20, 0, true);
+    const totalLength = offset + centralSize + eocd.length;
+    const output = new Uint8Array(totalLength);
+    let cursor = 0;
+    for (const part of localParts) {
+      output.set(part, cursor);
+      cursor += part.length;
+    }
+    for (const part of centralParts) {
+      output.set(part, cursor);
+      cursor += part.length;
+    }
+    output.set(eocd, cursor);
+    return output;
+  }
+
+  // src/exporter/media.js
+  var TEXT_DECODER = new TextDecoder("utf-8");
+  function readUint16BE(bytes, offset) {
+    return bytes[offset] << 8 | bytes[offset + 1];
+  }
+  function readUint16LE(bytes, offset) {
+    return bytes[offset] | bytes[offset + 1] << 8;
+  }
+  function readUint32BE(bytes, offset) {
+    return (bytes[offset] << 24 >>> 0) + (bytes[offset + 1] << 16) + (bytes[offset + 2] << 8) + bytes[offset + 3];
+  }
+  function inspectImageBytes(bytes) {
+    if (!bytes || bytes.length < 10) return null;
+    if (bytes.length >= 24 && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) {
+      return {
+        ext: "png",
+        mimeType: "image/png",
+        widthPx: readUint32BE(bytes, 16),
+        heightPx: readUint32BE(bytes, 20)
+      };
+    }
+    if (bytes[0] === 71 && bytes[1] === 73 && bytes[2] === 70) {
+      return {
+        ext: "gif",
+        mimeType: "image/gif",
+        widthPx: readUint16LE(bytes, 6),
+        heightPx: readUint16LE(bytes, 8)
+      };
+    }
+    if (bytes[0] === 255 && bytes[1] === 216) {
+      let offset = 2;
+      while (offset + 9 < bytes.length) {
+        if (bytes[offset] !== 255) {
+          offset += 1;
+          continue;
+        }
+        const marker = bytes[offset + 1];
+        if (marker === 216 || marker === 1 || marker >= 208 && marker <= 215) {
+          offset += 2;
+          continue;
+        }
+        if (marker === 217 || marker === 218) break;
+        const segLen = readUint16BE(bytes, offset + 2);
+        if (marker >= 192 && marker <= 195 || marker >= 197 && marker <= 199 || marker >= 201 && marker <= 203 || marker >= 205 && marker <= 207) {
+          return {
+            ext: "jpeg",
+            mimeType: "image/jpeg",
+            heightPx: readUint16BE(bytes, offset + 5),
+            widthPx: readUint16BE(bytes, offset + 7)
+          };
+        }
+        offset += 2 + Math.max(2, segLen);
+      }
+      return { ext: "jpeg", mimeType: "image/jpeg", widthPx: 200, heightPx: 120 };
+    }
+    const headText = TEXT_DECODER.decode(bytes.slice(0, Math.min(bytes.length, 512))).trim();
+    if (headText.startsWith("<svg") || headText.includes("<svg")) {
+      const wMatch = headText.match(/\bwidth\s*=\s*["']([\d.]+)/i);
+      const hMatch = headText.match(/\bheight\s*=\s*["']([\d.]+)/i);
+      let widthPx = wMatch ? Number(wMatch[1]) : 0;
+      let heightPx = hMatch ? Number(hMatch[1]) : 0;
+      if ((!widthPx || !heightPx) && /viewBox\s*=\s*["']([^"']+)["']/i.test(headText)) {
+        const vb = headText.match(/viewBox\s*=\s*["']([^"']+)["']/i)[1].trim().split(/[\s,]+/).map(Number);
+        if (vb.length === 4) {
+          widthPx = widthPx || vb[2];
+          heightPx = heightPx || vb[3];
+        }
+      }
+      return {
+        ext: "svg",
+        mimeType: "image/svg+xml",
+        widthPx: widthPx || 40,
+        heightPx: heightPx || 18
+      };
+    }
+    return null;
+  }
+  function fetchBinaryViaGm(url, timeoutMs = 15e3) {
+    return new Promise((resolve, reject) => {
+      if (typeof globalThis.GM_xmlhttpRequest !== "function") {
+        reject(new Error("GM_xmlhttpRequest unavailable"));
+        return;
+      }
+      globalThis.GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        responseType: "arraybuffer",
+        timeout: timeoutMs,
+        onload(resp) {
+          if (resp.status >= 200 && resp.status < 300 && resp.response) {
+            resolve(new Uint8Array(resp.response));
+          } else {
+            reject(new Error(`HTTP ${resp.status} for ${url}`));
+          }
+        },
+        onerror() {
+          reject(new Error(`Network error for ${url}`));
+        },
+        ontimeout() {
+          reject(new Error(`Timeout for ${url}`));
+        }
+      });
+    });
+  }
+  async function fetchBinaryBytes(url, timeoutMs = 15e3) {
+    if (typeof globalThis.GM_xmlhttpRequest === "function") {
+      return fetchBinaryViaGm(url, timeoutMs);
+    }
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const response = await fetch(url, controller ? { signal: controller.signal } : void 0);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  async function rasterizeSvgToHiDpiPng(svgBytes, logicalW, logicalH, scale = 3) {
+    if (typeof document === "undefined" || typeof Image === "undefined" || typeof URL?.createObjectURL !== "function") {
+      return null;
+    }
+    const blob = new Blob([svgBytes], { type: "image/svg+xml;charset=utf-8" });
+    const blobUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("SVG load failed"));
+        el.src = blobUrl;
+      });
+      const width = Math.max(1, Math.round(logicalW || img.naturalWidth || 40));
+      const height = Math.max(1, Math.round(logicalH || img.naturalHeight || 18));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0, width, height);
+      const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!pngBlob) return null;
+      return {
+        bytes: new Uint8Array(await pngBlob.arrayBuffer()),
+        ext: "png",
+        mimeType: "image/png",
+        widthPx: width,
+        heightPx: height
+      };
+    } catch {
+      return null;
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+  async function fetchSingleMediaAsset(item, fetcher) {
+    const hash = item.isFormula ? extractFormulaHash(item.url) : "";
+    if (hash) {
+      const svgUrl = buildFormulaSvgUrl(hash);
+      const pngUrl = buildFormulaPngUrl(hash);
+      if (typeof document !== "undefined") {
+        try {
+          const svgBytes = await fetcher(svgUrl);
+          const info2 = inspectImageBytes(svgBytes);
+          const raster = await rasterizeSvgToHiDpiPng(svgBytes, info2?.widthPx, info2?.heightPx, 3);
+          if (raster) return raster;
+        } catch {
+        }
+      }
+      const pngBytes = await fetcher(pngUrl);
+      const pngInfo = inspectImageBytes(pngBytes);
+      if (pngInfo) {
+        return { bytes: pngBytes, ...pngInfo };
+      }
+      return null;
+    }
+    const rawBytes = await fetcher(item.url);
+    const info = inspectImageBytes(rawBytes);
+    if (!info) return null;
+    if (info.ext === "svg") {
+      const raster = await rasterizeSvgToHiDpiPng(rawBytes, info.widthPx, info.heightPx, 3);
+      if (raster) return raster;
+    }
+    return { bytes: rawBytes, ...info };
+  }
+  async function collectMediaAssets(items = [], options = {}) {
+    const {
+      fetcher = fetchBinaryBytes,
+      concurrency = 6,
+      onProgress = null
+    } = options;
+    const uniqueMap = /* @__PURE__ */ new Map();
+    for (const item of items) {
+      if (item?.url && !uniqueMap.has(item.url)) {
+        uniqueMap.set(item.url, item);
+      }
+    }
+    const uniqueList = Array.from(uniqueMap.values());
+    const mediaMap = /* @__PURE__ */ new Map();
+    let completed = 0;
+    let nextIndex = 0;
+    let rIdSeq = 2;
+    rIdSeq = 10;
+    const worker = async () => {
+      while (nextIndex < uniqueList.length) {
+        const currentIdx = nextIndex;
+        nextIndex += 1;
+        const item = uniqueList[currentIdx];
+        try {
+          const asset = await fetchSingleMediaAsset(item, fetcher);
+          if (asset && asset.bytes?.length > 0 && asset.ext !== "svg") {
+            const mediaIndex = rIdSeq;
+            rIdSeq += 1;
+            const fileName = `image${mediaIndex}.${asset.ext}`;
+            mediaMap.set(item.url, {
+              rId: `rId${mediaIndex}`,
+              fileName,
+              target: `media/${fileName}`,
+              zipPath: `word/media/${fileName}`,
+              bytes: asset.bytes,
+              widthPx: asset.widthPx,
+              heightPx: asset.heightPx,
+              ext: asset.ext,
+              mimeType: asset.mimeType,
+              isFormula: Boolean(item.isFormula)
             });
+          }
+        } catch {
+        } finally {
+          completed += 1;
+          onProgress?.({ completed, total: uniqueList.length });
         }
+      }
+    };
+    const workers = Array.from({ length: Math.min(concurrency, uniqueList.length || 1) }, () => worker());
+    await Promise.all(workers);
+    return mediaMap;
+  }
 
-        async openPreviewWithSettings(overrides = {}) {
-            const settings = this.getPreviewSettings(overrides);
-            this.savePreviewSettings(settings);
-            const includeQuestions = settings.mode !== 'a';
-            const includeAnswers = settings.mode === 'qa' || settings.mode === 'a';
-            const answersAtEnd = settings.mode === 'qe';
+  // src/formula/mathml.js
+  var MATHML_NS = "http://www.w3.org/1998/Math/MathML";
+  function parseXmlFragment(xmlString) {
+    const tokens = [];
+    const tokenRegex = /<!--[\s\S]*?-->|<\/?[A-Za-z_][\w:.-]*(?:\s+[^<>]*?)?\/?>|[^<]+/g;
+    let match;
+    while ((match = tokenRegex.exec(xmlString)) !== null) {
+      tokens.push(match[0]);
+    }
+    const root = { type: "root", children: [] };
+    const stack = [root];
+    for (const token of tokens) {
+      if (token.startsWith("<!--")) continue;
+      if (token.startsWith("</")) {
+        const closeName = token.slice(2, -1).trim().toLowerCase();
+        while (stack.length > 1) {
+          const top = stack.pop();
+          if (top.tag === closeName) break;
+        }
+        continue;
+      }
+      if (token.startsWith("<")) {
+        const selfClosing = token.endsWith("/>");
+        const inner = token.slice(1, selfClosing ? -2 : -1).trim();
+        const spaceIdx = inner.search(/\s/);
+        const tag = (spaceIdx === -1 ? inner : inner.slice(0, spaceIdx)).toLowerCase();
+        const attrStr = spaceIdx === -1 ? "" : inner.slice(spaceIdx + 1);
+        const attrs = {};
+        const attrRegex = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+        let attrMatch;
+        while ((attrMatch = attrRegex.exec(attrStr)) !== null) {
+          attrs[attrMatch[1]] = decodeHtmlEntities(attrMatch[2] !== void 0 ? attrMatch[2] : attrMatch[3] || "");
+        }
+        const node = { type: "element", tag, attrs, children: [] };
+        stack[stack.length - 1].children.push(node);
+        if (!selfClosing) {
+          stack.push(node);
+        }
+        continue;
+      }
+      const text = decodeHtmlEntities(token);
+      if (text) {
+        stack[stack.length - 1].children.push({ type: "text", text });
+      }
+    }
+    return root.children.find((child) => child.type === "element" && child.tag === "math") || null;
+  }
+  function expandMfencedNode(node) {
+    const open = Object.prototype.hasOwnProperty.call(node.attrs, "open") ? node.attrs.open : "(";
+    const close = Object.prototype.hasOwnProperty.call(node.attrs, "close") ? node.attrs.close : ")";
+    const separatorsRaw = Object.prototype.hasOwnProperty.call(node.attrs, "separators") ? node.attrs.separators.replace(/\s+/g, "") : ",";
+    const elementChildren = node.children.filter((child) => child.type === "element");
+    const newChildren = [];
+    if (open) {
+      newChildren.push({
+        type: "element",
+        tag: "mo",
+        attrs: { stretchy: "true" },
+        children: [{ type: "text", text: open }]
+      });
+    }
+    elementChildren.forEach((child, idx) => {
+      newChildren.push(normalizeAstNode(child));
+      if (idx < elementChildren.length - 1 && separatorsRaw.length > 0) {
+        const sepChar = separatorsRaw[Math.min(idx, separatorsRaw.length - 1)];
+        newChildren.push({
+          type: "element",
+          tag: "mo",
+          attrs: { separator: "true" },
+          children: [{ type: "text", text: sepChar }]
+        });
+      }
+    });
+    if (close) {
+      newChildren.push({
+        type: "element",
+        tag: "mo",
+        attrs: { stretchy: "true" },
+        children: [{ type: "text", text: close }]
+      });
+    }
+    return {
+      type: "element",
+      tag: "mrow",
+      attrs: {},
+      children: newChildren
+    };
+  }
+  function normalizeAstNode(node) {
+    if (node.type === "text") return node;
+    if (node.tag === "mfenced") {
+      return expandMfencedNode(node);
+    }
+    return {
+      type: "element",
+      tag: node.tag,
+      attrs: { ...node.attrs },
+      children: node.children.map(normalizeAstNode)
+    };
+  }
+  function serializeAstNode(node) {
+    if (node.type === "text") {
+      return escapeXmlText(node.text);
+    }
+    const attrsText = Object.entries(node.attrs).filter(([, value]) => value !== void 0 && value !== null && value !== "").map(([key, value]) => ` ${key}="${escapeHtmlAttr(value)}"`).join("");
+    const inner = node.children.map(serializeAstNode).join("");
+    return `<${node.tag}${attrsText}>${inner}</${node.tag}>`;
+  }
+  function normalizeMathML(rawXml, options = {}) {
+    if (!rawXml || !rawXml.includes("<math")) return "";
+    const ast = parseXmlFragment(rawXml);
+    if (!ast) return "";
+    const normalized = normalizeAstNode(ast);
+    normalized.attrs.xmlns = MATHML_NS;
+    normalized.attrs.display = options.display || "inline";
+    normalized.attrs.class = options.className ? `xkw-mathml ${options.className}` : "xkw-mathml";
+    if (options.latex) normalized.attrs["data-latex"] = options.latex;
+    if (options.hash) normalized.attrs["data-formula-hash"] = options.hash;
+    return serializeAstNode(normalized);
+  }
 
-            if (includeAnswers || answersAtEnd) {
-                this.triggerShowAnswers();
-                await this.waitForImages();
+  // src/formula/mathml-to-omml.js
+  var OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+  function getNodeText(node) {
+    if (!node) return "";
+    if (node.type === "text") return node.text;
+    return (node.children || []).map(getNodeText).join("");
+  }
+  function getElementChildren(node) {
+    return (node.children || []).filter((child) => child.type === "element");
+  }
+  function buildRun(text, isNormal = false, isTextNode = false) {
+    const normalizedText = String(text);
+    if (!normalizedText) return "";
+    const rPr = isNormal ? "<m:rPr><m:nor/></m:rPr>" : "";
+    const wRPr = isTextNode ? '<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="\u5B8B\u4F53" w:cs="Times New Roman"/></w:rPr>' : '<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math" w:eastAsia="\u5B8B\u4F53"/></w:rPr>';
+    return `<m:r>${rPr}${wRPr}<m:t xml:space="preserve">${escapeXmlText(normalizedText)}</m:t></m:r>`;
+  }
+  function convertNode(node) {
+    if (!node) return "";
+    if (node.type === "text") {
+      const trimmed = node.text;
+      return trimmed.trim() ? buildRun(trimmed, true) : "";
+    }
+    const tag = node.tag;
+    const elems = getElementChildren(node);
+    switch (tag) {
+      case "math":
+      case "mrow":
+      case "mstyle":
+      case "mpadded":
+      case "mphantom":
+        return (node.children || []).map(convertNode).join("");
+      case "mi": {
+        const text = getNodeText(node);
+        const normal = node.attrs.mathvariant === "normal" || text.length > 1;
+        return buildRun(text, normal);
+      }
+      case "mn":
+      case "ms":
+        return buildRun(getNodeText(node), true);
+      case "mtext":
+        return buildRun(getNodeText(node), true, true);
+      case "mo":
+        return buildRun(getNodeText(node), false);
+      case "mspace":
+        return buildRun(" ", true);
+      case "mfrac": {
+        const num = convertNode(elems[0]);
+        const den = convertNode(elems[1]);
+        return `<m:f><m:num>${num}</m:num><m:den>${den}</m:den></m:f>`;
+      }
+      case "msub": {
+        const base = convertNode(elems[0]);
+        const sub = convertNode(elems[1]);
+        return `<m:sSub><m:e>${base}</m:e><m:sub>${sub}</m:sub></m:sSub>`;
+      }
+      case "msup": {
+        const base = convertNode(elems[0]);
+        const sup = convertNode(elems[1]);
+        return `<m:sSup><m:e>${base}</m:e><m:sup>${sup}</m:sup></m:sSup>`;
+      }
+      case "msubsup": {
+        const base = convertNode(elems[0]);
+        const sub = convertNode(elems[1]);
+        const sup = convertNode(elems[2]);
+        return `<m:sSubSup><m:e>${base}</m:e><m:sub>${sub}</m:sub><m:sup>${sup}</m:sup></m:sSubSup>`;
+      }
+      case "msqrt": {
+        const body = (node.children || []).map(convertNode).join("");
+        return `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${body}</m:e></m:rad>`;
+      }
+      case "mroot": {
+        const base = convertNode(elems[0]);
+        const degree = convertNode(elems[1]);
+        return `<m:rad><m:deg>${degree}</m:deg><m:e>${base}</m:e></m:rad>`;
+      }
+      case "mfenced": {
+        const open = Object.prototype.hasOwnProperty.call(node.attrs, "open") ? node.attrs.open : "(";
+        const close = Object.prototype.hasOwnProperty.call(node.attrs, "close") ? node.attrs.close : ")";
+        const sep = Object.prototype.hasOwnProperty.call(node.attrs, "separators") ? node.attrs.separators : ",";
+        const dPrParts = [
+          `<m:begChr m:val="${escapeHtmlAttr(open)}"/>`,
+          `<m:endChr m:val="${escapeHtmlAttr(close)}"/>`
+        ];
+        if (sep && sep !== ",") {
+          dPrParts.push(`<m:sepChr m:val="${escapeHtmlAttr(sep[0])}"/>`);
+        }
+        const entries = elems.map((el) => `<m:e>${convertNode(el)}</m:e>`).join("");
+        return `<m:d><m:dPr>${dPrParts.join("")}</m:dPr>${entries || "<m:e/>"}</m:d>`;
+      }
+      case "mover": {
+        const base = convertNode(elems[0]);
+        const over = elems[1];
+        const overText = getNodeText(over).trim();
+        if (overText.length === 1 && /^[¯ˉ‾→⃗^ˆ˜~·˙¨]$/.test(overText)) {
+          return `<m:acc><m:accPr><m:chr m:val="${escapeHtmlAttr(overText)}"/></m:accPr><m:e>${base}</m:e></m:acc>`;
+        }
+        return `<m:limUpp><m:e>${base}</m:e><m:lim>${convertNode(over)}</m:lim></m:limUpp>`;
+      }
+      case "munder": {
+        const base = convertNode(elems[0]);
+        const under = convertNode(elems[1]);
+        return `<m:limLow><m:e>${base}</m:e><m:lim>${under}</m:lim></m:limLow>`;
+      }
+      case "munderover": {
+        const base = convertNode(elems[0]);
+        const under = convertNode(elems[1]);
+        const over = convertNode(elems[2]);
+        return `<m:limUpp><m:e><m:limLow><m:e>${base}</m:e><m:lim>${under}</m:lim></m:limLow></m:e><m:lim>${over}</m:lim></m:limUpp>`;
+      }
+      case "mtable": {
+        const rows = elems.filter((el) => el.tag === "mtr").map((row) => {
+          const cells = getElementChildren(row).map((cell) => `<m:e>${convertNode(cell)}</m:e>`).join("");
+          return `<m:mr>${cells}</m:mr>`;
+        }).join("");
+        return `<m:m>${rows}</m:m>`;
+      }
+      default:
+        return (node.children || []).map(convertNode).join("");
+    }
+  }
+  function mathmlToOmml(rawMathml) {
+    const ast = parseXmlFragment(rawMathml);
+    if (!ast) return "";
+    const body = convertNode(ast);
+    if (!body) return "";
+    return `<m:oMath xmlns:m="${OMML_NS}">${body}</m:oMath>`;
+  }
+
+  // src/formula/renderer.js
+  var IMG_TAG_REGEX2 = /<img\b([^>]*)>/gi;
+  function parseHtmlAttributes(attrText = "") {
+    const attrs = {};
+    const regex = /([A-Za-z_][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let match;
+    while ((match = regex.exec(attrText)) !== null) {
+      const name = match[1].toLowerCase();
+      const val = match[2] ?? match[3] ?? match[4] ?? "";
+      attrs[name] = decodeHtmlEntities(val);
+    }
+    return attrs;
+  }
+  function resolveFormulaMeta(attrs, registry) {
+    const rawSrc = attrs.src || "";
+    const hash = extractFormulaHash(rawSrc);
+    const fromReg = hash && registry ? registry.get(hash) : null;
+    const rawMathmlB64 = (attrs.mathml || "").trim();
+    let mathml = "";
+    if (rawMathmlB64) {
+      mathml = decodeMathMLBase64(rawMathmlB64);
+    } else if (fromReg?.mathml) {
+      mathml = fromReg.mathml;
+    }
+    const rawLatex = (attrs.latex || "").trim();
+    const latex = rawLatex ? normalizeLatex(rawLatex) : fromReg?.latex || "";
+    const isFormula = Boolean(hash || mathml || latex);
+    return {
+      isFormula,
+      hash,
+      svgUrl: hash ? buildFormulaSvgUrl(hash) : resolveImageUrl(rawSrc, true),
+      pngUrl: hash ? buildFormulaPngUrl(hash) : resolveImageUrl(rawSrc, false),
+      mathml,
+      latex
+    };
+  }
+  function stripMarkerPrefix(html = "", markers = ["\u3010\u9898\u6587\u3011", "\u3010\u7B54\u6848\u3011", "\u3010\u89E3\u6790\u3011"]) {
+    let output = String(html || "");
+    for (const marker of markers) {
+      const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      output = output.replace(new RegExp(`^\\s*(?:<br\\s*\\/?>\\s*)*${escaped}\\s*(?:<br\\s*\\/?>\\s*)*`, "i"), "");
+    }
+    return output.trim();
+  }
+  function transformFormulaHtml(html, options = {}) {
+    const { mode = "native", registry = /* @__PURE__ */ new Map() } = options;
+    if (!html) return "";
+    return sanitizeNbspHtml(html).replace(IMG_TAG_REGEX2, (fullMatch, attrText) => {
+      const attrs = parseHtmlAttributes(attrText);
+      const meta = resolveFormulaMeta(attrs, registry);
+      if (!meta.isFormula) {
+        const resolvedSrc = resolveImageUrl(attrs.src || "", false);
+        const styleAttr = attrs.style ? ` style="${escapeHtmlAttr(attrs.style)}"` : "";
+        const widthAttr2 = attrs.width ? ` width="${escapeHtmlAttr(attrs.width)}"` : "";
+        const heightAttr2 = attrs.height ? ` height="${escapeHtmlAttr(attrs.height)}"` : "";
+        const altAttr = attrs.alt ? ` alt="${escapeHtmlAttr(attrs.alt)}"` : ' alt=""';
+        return `<img class="xkw-figure-img" src="${escapeHtmlAttr(resolvedSrc)}"${altAttr}${widthAttr2}${heightAttr2}${styleAttr} loading="eager">`;
+      }
+      if (mode === "latex" && meta.latex) {
+        return `<code class="xkw-formula-latex" data-formula-hash="${escapeHtmlAttr(meta.hash)}" data-latex="${escapeHtmlAttr(meta.latex)}">$${escapeXmlText(meta.latex)}$</code>`;
+      }
+      if (mode === "native" && meta.mathml) {
+        const mathTag = normalizeMathML(meta.mathml, {
+          latex: meta.latex,
+          hash: meta.hash
+        });
+        if (mathTag) {
+          return `<span class="xkw-formula xkw-formula-mathml" data-formula-hash="${escapeHtmlAttr(meta.hash)}" data-latex="${escapeHtmlAttr(meta.latex)}" data-svg-url="${escapeHtmlAttr(meta.svgUrl)}">${mathTag}</span>`;
+        }
+      }
+      const widthAttr = attrs.width ? ` width="${escapeHtmlAttr(attrs.width)}"` : "";
+      const heightAttr = attrs.height ? ` height="${escapeHtmlAttr(attrs.height)}"` : "";
+      const latexAttr = meta.latex ? ` data-latex="${escapeHtmlAttr(meta.latex)}"` : "";
+      const hashAttr = meta.hash ? ` data-formula-hash="${escapeHtmlAttr(meta.hash)}"` : "";
+      return `<img class="xkw-formula-svg" src="${escapeHtmlAttr(meta.svgUrl)}" data-formula-baseline="14"${hashAttr}${latexAttr}${widthAttr}${heightAttr} alt="${escapeHtmlAttr(meta.latex || "")}" style="vertical-align:middle;" loading="eager">`;
+    });
+  }
+  function transformFormulaToMarkdown(html, options = {}) {
+    const { registry = /* @__PURE__ */ new Map() } = options;
+    if (!html) return "";
+    const withFormulas = String(html).replace(IMG_TAG_REGEX2, (fullMatch, attrText) => {
+      const attrs = parseHtmlAttributes(attrText);
+      const meta = resolveFormulaMeta(attrs, registry);
+      if (!meta.isFormula) {
+        const resolvedSrc = resolveImageUrl(attrs.src || "", false);
+        return `
+
+![\u63D2\u56FE](${resolvedSrc})
+
+`;
+      }
+      if (meta.latex) {
+        return `$${meta.latex}$`;
+      }
+      return `![\u516C\u5F0F](${meta.svgUrl})`;
+    });
+    return decodeHtmlEntities(
+      withFormulas.replace(/<\/tr>\s*<tr[^>]*>/gi, "\n").replace(/<\/td>\s*<td[^>]*>/gi, "    ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<p[^>]*>/gi, "").replace(/<[^>]+>/g, "").replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim()
+    ).replace(/\u00a0/g, " ");
+  }
+
+  // src/exporter/docx.js
+  var W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  var R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  var M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+  var WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+  var A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
+  var PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+  var EMU_PER_PX = 9525;
+  var TWIPS_PER_MM = 56.692913;
+  var VOID_HTML_TAGS = /* @__PURE__ */ new Set(["img", "br", "hr", "input", "meta", "link", "col"]);
+  function parseMargins(pageMargins = "18,15,22,15") {
+    const vals = String(pageMargins).split(",").map((v) => Number(v));
+    if (vals.length === 4 && vals.every((v) => Number.isFinite(v) && v >= 8 && v <= 55)) {
+      return vals;
+    }
+    return [18, 15, 22, 15];
+  }
+  function sanitizeFileName(name = "\u8BD5\u5377") {
+    return String(name || "\u8BD5\u5377").replace(/[\\/:*?"<>|]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "\u8BD5\u5377";
+  }
+  function pickWordFontNames(fontStack = "") {
+    const lower = String(fontStack).toLowerCase();
+    let eastAsia = "\u5B8B\u4F53";
+    if (lower.includes("microsoft yahei") || lower.includes("pingfang")) eastAsia = "Microsoft YaHei";
+    else if (lower.includes("simhei") || lower.includes("noto sans")) eastAsia = "SimHei";
+    else if (lower.includes("kaiti")) eastAsia = "KaiTi";
+    else if (lower.includes("fangsong")) eastAsia = "FangSong";
+    const ascii = !fontStack || lower.includes("times new roman") || eastAsia === "\u5B8B\u4F53" ? "Times New Roman" : eastAsia;
+    return { ascii, eastAsia };
+  }
+  function buildWordRFontsXml(fonts) {
+    const ascii = escapeHtmlAttr(fonts.ascii);
+    const eastAsia = escapeHtmlAttr(fonts.eastAsia);
+    return `<w:rFonts w:ascii="${ascii}" w:hAnsi="${ascii}" w:eastAsia="${eastAsia}" w:cs="${ascii}"/>`;
+  }
+  function pxToHalfPoints(pxValue, fallbackPx = 16) {
+    const px = parseFloat(pxValue) || fallbackPx;
+    return Math.max(14, Math.round(px * 1.5));
+  }
+  function parseHtmlToAst(html = "") {
+    const tokens = [];
+    const regex = /<!--[\s\S]*?-->|<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]*?)?\/?>|[^<]+/g;
+    let match;
+    while ((match = regex.exec(String(html))) !== null) {
+      tokens.push(match[0]);
+    }
+    const root = { type: "root", children: [] };
+    const stack = [root];
+    for (const token of tokens) {
+      if (token.startsWith("<!--")) continue;
+      if (token.startsWith("</")) {
+        const closeTag = token.slice(2, -1).trim().toLowerCase();
+        for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
+          if (stack[idx].tag === closeTag) {
+            stack.length = idx;
+            break;
+          }
+        }
+        continue;
+      }
+      if (token.startsWith("<")) {
+        const selfClosing = token.endsWith("/>");
+        const inner = token.slice(1, selfClosing ? -2 : -1).trim();
+        const spaceIdx = inner.search(/\s/);
+        const tag = (spaceIdx === -1 ? inner : inner.slice(0, spaceIdx)).toLowerCase();
+        const attrStr = spaceIdx === -1 ? "" : inner.slice(spaceIdx + 1);
+        const attrs = {};
+        const attrRegex = /([A-Za-z_][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let attrMatch;
+        while ((attrMatch = attrRegex.exec(attrStr)) !== null) {
+          const key = attrMatch[1].toLowerCase();
+          const val = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "";
+          attrs[key] = decodeHtmlEntities(val);
+        }
+        const node = { type: "element", tag, attrs, children: [] };
+        stack[stack.length - 1].children.push(node);
+        if (!selfClosing && !VOID_HTML_TAGS.has(tag)) {
+          stack.push(node);
+        }
+        continue;
+      }
+      const text = decodeHtmlEntities(token).replace(/\u00a0/g, " ");
+      if (text) {
+        stack[stack.length - 1].children.push({ type: "text", text });
+      }
+    }
+    return root;
+  }
+  function resolveImgDescriptor(attrs, registry) {
+    const rawSrc = attrs.src || "";
+    const hash = extractFormulaHash(rawSrc);
+    const reg = hash && registry ? registry.get(hash) : null;
+    let mathml = "";
+    if (attrs.mathml) {
+      mathml = decodeMathMLBase64(attrs.mathml);
+    } else if (reg?.mathml) {
+      mathml = reg.mathml;
+    }
+    const isFormula = Boolean(hash || mathml || attrs.latex);
+    const url = resolveImageUrl(rawSrc, false);
+    const attrWidth = Number.parseFloat(attrs.width) || 0;
+    const attrHeight = Number.parseFloat(attrs.height) || 0;
+    return { isFormula, hash, mathml, url, attrWidth, attrHeight };
+  }
+  function extractRequiredMediaItems(paper, settings = {}) {
+    const mode = settings.mode || "q";
+    const includeQ = mode !== "a";
+    const includeA = mode === "qa" || mode === "a" || mode === "qe";
+    const includeParse = settings.includeParse !== false;
+    const registry = paper.formulaRegistry || /* @__PURE__ */ new Map();
+    const items = [];
+    const scanHtml = (html) => {
+      if (!html) return;
+      const ast = parseHtmlToAst(html);
+      const walk = (node) => {
+        if (node.type === "element" && node.tag === "img") {
+          const desc = resolveImgDescriptor(node.attrs, registry);
+          if (desc.mathml && mathmlToOmml(desc.mathml)) return;
+          if (desc.url) {
+            items.push({ url: desc.url, isFormula: desc.isFormula });
+          }
+          return;
+        }
+        for (const child of node.children || []) walk(child);
+      };
+      walk(ast);
+    };
+    for (const section of paper.sections || []) {
+      for (const q of section.questions || []) {
+        if (includeQ) {
+          scanHtml(q.frontExplain);
+          scanHtml(q.bodyHtml);
+          scanHtml(q.afterExplain);
+        }
+        if (includeA) {
+          scanHtml(q.answerHtml);
+          if (includeParse) scanHtml(q.parseHtml);
+        }
+      }
+    }
+    return items;
+  }
+  function buildRunXml(text, fmt = {}, fonts = null) {
+    if (!text) return "";
+    const rPrParts = [];
+    if (fonts) rPrParts.push(buildWordRFontsXml(fonts));
+    if (fmt.bold) rPrParts.push("<w:b/><w:bCs/>");
+    if (fmt.italic) rPrParts.push("<w:i/><w:iCs/>");
+    if (fmt.underline) rPrParts.push('<w:u w:val="single"/>');
+    if (fmt.vertAlign) rPrParts.push(`<w:vertAlign w:val="${fmt.vertAlign}"/>`);
+    if (fmt.halfPoints) rPrParts.push(`<w:sz w:val="${fmt.halfPoints}"/><w:szCs w:val="${fmt.halfPoints}"/>`);
+    if (fmt.color) rPrParts.push(`<w:color w:val="${fmt.color}"/>`);
+    const rPr = rPrParts.length ? `<w:rPr>${rPrParts.join("")}</w:rPr>` : "";
+    return `<w:r>${rPr}<w:t xml:space="preserve">${escapeXmlText(text)}</w:t></w:r>`;
+  }
+  function buildInlineImageRunXml(media, ctx, desc) {
+    const docPrId = ctx.nextDrawingId();
+    const bodySizePx = ctx.bodySizePx;
+    let widthPx = desc.attrWidth || media.widthPx || 40;
+    let heightPx = desc.attrHeight || media.heightPx || 18;
+    if (media.isFormula) {
+      const ratio = Math.max(0.8, Math.min(2, bodySizePx / 14));
+      widthPx = Math.round(widthPx * ratio);
+      heightPx = Math.round(heightPx * ratio);
+    } else if (widthPx > ctx.maxContentWidthPx) {
+      const scale = ctx.maxContentWidthPx / widthPx;
+      widthPx = Math.round(widthPx * scale);
+      heightPx = Math.round(heightPx * scale);
+    }
+    const cx = Math.max(9525, Math.round(widthPx * EMU_PER_PX));
+    const cy = Math.max(9525, Math.round(heightPx * EMU_PER_PX));
+    const baselineDropHalfPt = media.isFormula ? -Math.min(8, Math.max(2, Math.round((heightPx - bodySizePx * 0.65) * 0.35))) : 0;
+    const rPr = baselineDropHalfPt < 0 ? `<w:rPr><w:position w:val="${baselineDropHalfPt}"/></w:rPr>` : "";
+    return `<w:r>${rPr}<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${docPrId}" name="Picture ${docPrId}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${escapeHtmlAttr(media.fileName)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${media.rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  }
+  function buildParagraphXml(inlinesXml, pOptions = {}) {
+    const pPrParts = [];
+    if (pOptions.align) pPrParts.push(`<w:jc w:val="${pOptions.align}"/>`);
+    if (pOptions.spaceBefore !== void 0 || pOptions.spaceAfter !== void 0 || pOptions.lineTwips !== void 0) {
+      const attrs = [];
+      if (pOptions.spaceBefore !== void 0) attrs.push(`w:before="${Math.round(pOptions.spaceBefore)}"`);
+      if (pOptions.spaceAfter !== void 0) attrs.push(`w:after="${Math.round(pOptions.spaceAfter)}"`);
+      if (pOptions.lineTwips !== void 0) {
+        attrs.push(`w:line="${Math.round(pOptions.lineTwips)}"`, 'w:lineRule="auto"');
+      }
+      pPrParts.push(`<w:spacing ${attrs.join(" ")}/>`);
+    }
+    if (pOptions.indentLeft || pOptions.hanging) {
+      const indAttrs = [];
+      if (pOptions.indentLeft) indAttrs.push(`w:left="${Math.round(pOptions.indentLeft)}"`);
+      if (pOptions.hanging) indAttrs.push(`w:hanging="${Math.round(pOptions.hanging)}"`);
+      pPrParts.push(`<w:ind ${indAttrs.join(" ")}/>`);
+    }
+    if (pOptions.keepNext) pPrParts.push("<w:keepNext/>");
+    if (pOptions.pageBreakBefore) pPrParts.push("<w:pageBreakBefore/>");
+    const pPr = pPrParts.length ? `<w:pPr>${pPrParts.join("")}</w:pPr>` : "";
+    return `<w:p>${pPr}${inlinesXml}</w:p>`;
+  }
+  function convertTableNodeToXml(tableNode, ctx) {
+    const isOptionsTable = (tableNode.attrs?.name || "").toLowerCase() === "optionstable";
+    const rows = [];
+    const collectRows = (node) => {
+      for (const child of node.children || []) {
+        if (child.type !== "element") continue;
+        if (child.tag === "tr") rows.push(child);
+        else if (child.tag === "tbody" || child.tag === "thead" || child.tag === "tfoot") collectRows(child);
+      }
+    };
+    collectRows(tableNode);
+    if (!rows.length) return "";
+    const maxCols = Math.max(
+      1,
+      ...rows.map((r) => (r.children || []).filter((c) => c.type === "element" && (c.tag === "td" || c.tag === "th")).length)
+    );
+    const colWidthTwips = Math.floor(ctx.contentWidthTwips / maxCols);
+    const borders = isOptionsTable ? '<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>' : '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="666666"/><w:left w:val="single" w:sz="4" w:color="666666"/><w:bottom w:val="single" w:sz="4" w:color="666666"/><w:right w:val="single" w:sz="4" w:color="666666"/><w:insideH w:val="single" w:sz="4" w:color="666666"/><w:insideV w:val="single" w:sz="4" w:color="666666"/></w:tblBorders>';
+    const gridCols = Array.from({ length: maxCols }, () => `<w:gridCol w:w="${colWidthTwips}"/>`).join("");
+    const rowsXml = rows.map((row) => {
+      const cells = (row.children || []).filter((c) => c.type === "element" && (c.tag === "td" || c.tag === "th"));
+      const cellsXml = cells.map((cell) => {
+        const cellBlocks = convertChildrenToBlocks(cell.children, ctx, {
+          spaceAfter: 40,
+          lineTwips: ctx.lineTwips
+        });
+        const content = cellBlocks.length ? cellBlocks.join("") : "<w:p/>";
+        return `<w:tc><w:tcPr><w:tcW w:w="${colWidthTwips}" w:type="dxa"/></w:tcPr>${content}</w:tc>`;
+      }).join("");
+      return `<w:tr>${cellsXml}</w:tr>`;
+    }).join("");
+    return `<w:tbl><w:tblPr><w:tblW w:w="${ctx.contentWidthTwips}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${borders}</w:tblPr><w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
+  }
+  function convertChildrenToBlocks(children, ctx, basePOptions = {}, prefixXml = "") {
+    const blocks = [];
+    let currentRuns = prefixXml ? [prefixXml] : [];
+    let isFirstParagraph = true;
+    const flushRuns = () => {
+      if (!currentRuns.length) return;
+      const pOpts = isFirstParagraph ? basePOptions : { ...basePOptions, pageBreakBefore: false, hanging: 0 };
+      blocks.push(buildParagraphXml(currentRuns.join(""), pOpts));
+      currentRuns = [];
+      isFirstParagraph = false;
+    };
+    const walkInline = (node, fmt = {}) => {
+      if (!node) return;
+      if (node.type === "text") {
+        const cleaned = node.text.replace(/\r?\n/g, "");
+        if (cleaned) currentRuns.push(buildRunXml(cleaned, fmt, ctx.fonts));
+        return;
+      }
+      if (node.type !== "element") return;
+      const tag = node.tag;
+      if (tag === "table") {
+        flushRuns();
+        const tblXml = convertTableNodeToXml(node, ctx);
+        if (tblXml) blocks.push(tblXml);
+        return;
+      }
+      if (tag === "p" || tag === "div") {
+        const hasExistingRuns = currentRuns.length > 0 && !(isFirstParagraph && prefixXml && currentRuns.length === 1);
+        if (hasExistingRuns) flushRuns();
+        for (const child of node.children || []) walkInline(child, fmt);
+        flushRuns();
+        return;
+      }
+      if (tag === "br") {
+        flushRuns();
+        return;
+      }
+      if (tag === "img") {
+        const desc = resolveImgDescriptor(node.attrs, ctx.registry);
+        if (desc.mathml) {
+          const omml = mathmlToOmml(desc.mathml);
+          if (omml) {
+            currentRuns.push(omml);
+            return;
+          }
+        }
+        const media = ctx.mediaMap.get(desc.url);
+        if (media) {
+          currentRuns.push(buildInlineImageRunXml(media, ctx, desc));
+        } else if (node.attrs.latex) {
+          currentRuns.push(buildRunXml(node.attrs.latex, { ...fmt, italic: true }, ctx.fonts));
+        }
+        return;
+      }
+      const nextFmt = { ...fmt };
+      if (tag === "b" || tag === "strong") nextFmt.bold = true;
+      if (tag === "i" || tag === "em") nextFmt.italic = true;
+      if (tag === "u") nextFmt.underline = true;
+      if (tag === "sup") nextFmt.vertAlign = "superscript";
+      if (tag === "sub") nextFmt.vertAlign = "subscript";
+      for (const child of node.children || []) {
+        walkInline(child, nextFmt);
+      }
+    };
+    for (const child of children || []) {
+      walkInline(child, {});
+    }
+    flushRuns();
+    return blocks;
+  }
+  function buildFooterXml(pageFont, pageSizePx, pageBold) {
+    const fonts = pickWordFontNames(pageFont);
+    const halfPt = pxToHalfPoints(pageSizePx, 12);
+    const boldXml = pageBold ? "<w:b/><w:bCs/>" : "";
+    const rPr = `<w:rPr>${buildWordRFontsXml(fonts)}${boldXml}<w:sz w:val="${halfPt}"/><w:szCs w:val="${halfPt}"/></w:rPr>`;
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="${W_NS}">
+  <w:p>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:r>${rPr}<w:t xml:space="preserve">\u7B2C </w:t></w:r>
+    <w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r>${rPr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+    <w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r>${rPr}<w:t>1</w:t></w:r>
+    <w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>
+    <w:r>${rPr}<w:t xml:space="preserve"> \u9875 / \u5171 </w:t></w:r>
+    <w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r>${rPr}<w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>
+    <w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r>${rPr}<w:t>1</w:t></w:r>
+    <w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>
+    <w:r>${rPr}<w:t xml:space="preserve"> \u9875</w:t></w:r>
+  </w:p>
+</w:ftr>`;
+  }
+  function buildStylesXml(settings) {
+    const fonts = pickWordFontNames(settings.font);
+    const bodyHalfPt = pxToHalfPoints(settings.size, 16);
+    const lineTwips = Math.round((Number(settings.lineHeight) || 1.5) * 240);
+    const rFontsXml = buildWordRFontsXml(fonts);
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="${W_NS}">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        ${rFontsXml}
+        <w:sz w:val="${bodyHalfPt}"/>
+        <w:szCs w:val="${bodyHalfPt}"/>
+        <w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+      </w:rPr>
+    </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr>
+        <w:spacing w:after="100" w:line="${lineTwips}" w:lineRule="auto"/>
+      </w:pPr>
+    </w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr>
+      ${rFontsXml}
+      <w:sz w:val="${bodyHalfPt}"/>
+      <w:szCs w:val="${bodyHalfPt}"/>
+    </w:rPr>
+  </w:style>
+</w:styles>`;
+  }
+  function buildContentTypesXml(mediaMap, hasFooter) {
+    const extDefaults = /* @__PURE__ */ new Map([
+      ["rels", "application/vnd.openxmlformats-package.relationships+xml"],
+      ["xml", "application/xml"]
+    ]);
+    for (const media of mediaMap.values()) {
+      if (!extDefaults.has(media.ext)) {
+        extDefaults.set(media.ext, media.mimeType);
+      }
+    }
+    const defaultsXml = Array.from(extDefaults.entries()).map(([ext, mime]) => `  <Default Extension="${ext}" ContentType="${mime}"/>`).join("\n");
+    const footerOverride = hasFooter ? '\n  <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : "";
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+${defaultsXml}
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${footerOverride}
+</Types>`;
+  }
+  function buildRootRelsXml() {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+  }
+  function buildDocumentRelsXml(mediaMap, hasFooter) {
+    const rels = [
+      '  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+    ];
+    if (hasFooter) {
+      rels.push(
+        '  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+      );
+    }
+    for (const media of mediaMap.values()) {
+      rels.push(
+        `  <Relationship Id="${media.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${media.target}"/>`
+      );
+    }
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${rels.join("\n")}
+</Relationships>`;
+  }
+  function buildDocxBytes(paper, settings = {}, mediaMap = /* @__PURE__ */ new Map()) {
+    const mode = settings.mode || "q";
+    const includeQ = mode !== "a";
+    const includeInlineA = mode === "qa" || mode === "a";
+    const answersAtEnd = mode === "qe";
+    const includeParse = settings.includeParse !== false;
+    const showPageNumber = settings.showPageNumber !== false;
+    const blockEdits = settings.documentEdits || {};
+    const [mTop, mRight, mBottom, mLeft] = parseMargins(settings.pageMargins);
+    const contentWidthMm = Math.max(80, 210 - mLeft - mRight);
+    const contentWidthTwips = Math.round(contentWidthMm * TWIPS_PER_MM);
+    const maxContentWidthPx = Math.round(contentWidthMm * (96 / 25.4));
+    const bodySizePx = parseFloat(settings.size) || 16;
+    const titleHalfPt = pxToHalfPoints(settings.titleSize, 24);
+    const sectionHalfPt = pxToHalfPoints(bodySizePx * 1.05, 17);
+    const lineTwips = Math.round((Number(settings.lineHeight) || 1.5) * 240);
+    const qSpaceAfterTwips = Math.round((Number(settings.questionSpacing) || 10) * 15);
+    const align = settings.contentAlign === "justify" ? "both" : "left";
+    let drawingSeq = 1;
+    const docFonts = pickWordFontNames(settings.font);
+    const ctx = {
+      registry: paper.formulaRegistry || /* @__PURE__ */ new Map(),
+      mediaMap,
+      fonts: docFonts,
+      bodySizePx,
+      contentWidthTwips,
+      maxContentWidthPx,
+      lineTwips,
+      nextDrawingId() {
+        const id = drawingSeq;
+        drawingSeq += 1;
+        return id;
+      }
+    };
+    const bodyBlocks = [];
+    const title = settings.title !== void 0 && settings.title !== "" ? settings.title : paper.title || "\u8BD5\u5377";
+    if (title) {
+      bodyBlocks.push(
+        buildParagraphXml(buildRunXml(title, { bold: true, halfPoints: titleHalfPt }, docFonts), {
+          align: "center",
+          spaceBefore: 0,
+          spaceAfter: 240,
+          lineTwips: 320
+        })
+      );
+    }
+    const appendAnswerAndParse = (targetList, question, extraPOpts = {}) => {
+      const answerClean = stripMarkerPrefix(question.answerHtml, ["\u3010\u7B54\u6848\u3011"]);
+      if (answerClean) {
+        const ansAst = parseHtmlToAst(answerClean);
+        const blocks = convertChildrenToBlocks(
+          ansAst.children,
+          ctx,
+          { align, lineTwips, spaceAfter: 80, ...extraPOpts },
+          buildRunXml("\u3010\u7B54\u6848\u3011", { bold: true }, docFonts)
+        );
+        targetList.push(...blocks);
+      }
+      if (includeParse) {
+        const parseClean = stripMarkerPrefix(question.parseHtml, ["\u3010\u89E3\u6790\u3011", "\u3010\u8BE6\u89E3\u3011"]);
+        if (parseClean) {
+          const parseAst = parseHtmlToAst(parseClean);
+          const blocks = convertChildrenToBlocks(
+            parseAst.children,
+            ctx,
+            { align, lineTwips, spaceAfter: qSpaceAfterTwips },
+            buildRunXml("\u3010\u89E3\u6790\u3011", { bold: true }, docFonts)
+          );
+          targetList.push(...blocks);
+        }
+      }
+    };
+    const endAnswersBlocks = [];
+    for (const section of paper.sections || []) {
+      if (includeQ) {
+        bodyBlocks.push(
+          buildParagraphXml(buildRunXml(section.title, { bold: true, halfPoints: sectionHalfPt }, docFonts), {
+            spaceBefore: 200,
+            spaceAfter: 120,
+            keepNext: true
+          })
+        );
+      }
+      for (const question of section.questions || []) {
+        const qEdit = blockEdits[`question-${question.index}`] || null;
+        const aEdit = blockEdits[`answer-${question.index}`] || null;
+        if (includeQ) {
+          if (qEdit?.breakBefore) {
+            bodyBlocks.push(buildParagraphXml('<w:r><w:br w:type="page"/></w:r>', { spaceAfter: 0 }));
+          }
+          if (question.frontExplain) {
+            const frontAst = parseHtmlToAst(question.frontExplain);
+            bodyBlocks.push(...convertChildrenToBlocks(frontAst.children, ctx, { align, lineTwips, spaceAfter: 80 }));
+          }
+          const bodyClean = stripMarkerPrefix(question.bodyHtml, ["\u3010\u9898\u6587\u3011"]);
+          const bodyAst = parseHtmlToAst(bodyClean);
+          const qBlocks = convertChildrenToBlocks(
+            bodyAst.children,
+            ctx,
+            { align, lineTwips, spaceAfter: includeInlineA ? 80 : qSpaceAfterTwips },
+            buildRunXml(`${question.index}. `, { bold: true }, docFonts)
+          );
+          bodyBlocks.push(...qBlocks);
+          if (question.afterExplain) {
+            const afterAst = parseHtmlToAst(question.afterExplain);
+            bodyBlocks.push(...convertChildrenToBlocks(afterAst.children, ctx, { align, lineTwips, spaceAfter: 80 }));
+          }
+          if (includeInlineA) {
+            appendAnswerAndParse(bodyBlocks, question);
+          }
+          if (qEdit?.lines > 0) {
+            for (let lineIdx = 0; lineIdx < qEdit.lines; lineIdx += 1) {
+              bodyBlocks.push(buildParagraphXml("", { lineTwips: Math.round(lineTwips * 1.15), spaceAfter: 60 }));
             }
-
-            const htmlContent = this.generatePreviewHTML(
-                includeQuestions,
-                includeAnswers,
-                answersAtEnd,
-                settings.font,
-                settings.size,
-                settings.lineHeight,
-                settings.title,
-                settings.pageFont || settings.font,
-                settings.pageSize || '12px',
-                settings.pageBold,
-                settings
-            );
-            this.openPreview(htmlContent);
+          }
+          if (qEdit?.breakAfter) {
+            bodyBlocks.push(buildParagraphXml('<w:r><w:br w:type="page"/></w:r>', { spaceAfter: 0 }));
+          }
+        } else if (includeInlineA) {
+          if (aEdit?.breakBefore) {
+            bodyBlocks.push(buildParagraphXml('<w:r><w:br w:type="page"/></w:r>', { spaceAfter: 0 }));
+          }
+          bodyBlocks.push(
+            buildParagraphXml(buildRunXml(`\u7B2C ${question.index} \u9898`, { bold: true }, docFonts), {
+              spaceBefore: 120,
+              spaceAfter: 60,
+              keepNext: true
+            })
+          );
+          appendAnswerAndParse(bodyBlocks, question);
         }
-
-        showPrintDialog() {
-            this.openPreviewWithSettings();
+        if (answersAtEnd && (question.answerHtml || question.parseHtml)) {
+          if (aEdit?.breakBefore) {
+            endAnswersBlocks.push(buildParagraphXml('<w:r><w:br w:type="page"/></w:r>', { spaceAfter: 0 }));
+          }
+          endAnswersBlocks.push(
+            buildParagraphXml(buildRunXml(`\u7B2C ${question.index} \u9898\u89E3\u6790`, { bold: true }, docFonts), {
+              spaceBefore: 120,
+              spaceAfter: 60,
+              keepNext: true
+            })
+          );
+          appendAnswerAndParse(endAnswersBlocks, question);
         }
+      }
+    }
+    if (answersAtEnd && endAnswersBlocks.length) {
+      bodyBlocks.push(buildParagraphXml('<w:r><w:br w:type="page"/></w:r>', { spaceAfter: 0 }));
+      bodyBlocks.push(
+        buildParagraphXml(buildRunXml("\u53C2\u8003\u7B54\u6848\u4E0E\u89E3\u6790", { bold: true, halfPoints: sectionHalfPt }, docFonts), {
+          align: "center",
+          spaceBefore: 120,
+          spaceAfter: 180,
+          keepNext: true
+        })
+      );
+      bodyBlocks.push(...endAnswersBlocks);
+    }
+    const footerRefXml = showPageNumber ? '<w:footerReference w:type="default" r:id="rId2"/>' : "";
+    const sectPrXml = `<w:sectPr>${footerRefXml}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${Math.round(mTop * TWIPS_PER_MM)}" w:right="${Math.round(mRight * TWIPS_PER_MM)}" w:bottom="${Math.round(mBottom * TWIPS_PER_MM)}" w:left="${Math.round(mLeft * TWIPS_PER_MM)}" w:header="450" w:footer="450" w:gutter="0"/></w:sectPr>`;
+    const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}" xmlns:m="${M_NS}" xmlns:wp="${WP_NS}" xmlns:a="${A_NS}" xmlns:pic="${PIC_NS}">
+  <w:body>
+    ${bodyBlocks.join("\n    ")}
+    ${sectPrXml}
+  </w:body>
+</w:document>`;
+    const zipEntries = [
+      { name: "[Content_Types].xml", data: buildContentTypesXml(mediaMap, showPageNumber) },
+      { name: "_rels/.rels", data: buildRootRelsXml() },
+      { name: "word/_rels/document.xml.rels", data: buildDocumentRelsXml(mediaMap, showPageNumber) },
+      { name: "word/styles.xml", data: buildStylesXml(settings) },
+      { name: "word/document.xml", data: documentXml }
+    ];
+    if (showPageNumber) {
+      zipEntries.push({
+        name: "word/footer1.xml",
+        data: buildFooterXml(settings.pageFont || settings.font, settings.pageSize || "12px", settings.pageBold !== false)
+      });
+    }
+    for (const media of mediaMap.values()) {
+      zipEntries.push({ name: media.zipPath, data: media.bytes });
+    }
+    return createZipBytes(zipEntries);
+  }
+  async function generateDocxBlob(paper, settings = {}, options = {}) {
+    const requiredItems = extractRequiredMediaItems(paper, settings);
+    const mediaMap = await collectMediaAssets(requiredItems, {
+      fetcher: options.fetcher,
+      concurrency: options.concurrency || 6,
+      onProgress: options.onProgress
+    });
+    const bytes = buildDocxBytes(paper, settings, mediaMap);
+    return {
+      blob: new Blob([bytes], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      }),
+      bytes,
+      stats: {
+        embeddedMedia: mediaMap.size,
+        requestedMedia: requiredItems.length,
+        sizeBytes: bytes.length
+      }
+    };
+  }
+  async function downloadDocxDocument(paper, settings = {}, options = {}) {
+    const { blob, stats } = await generateDocxBlob(paper, settings, options);
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${sanitizeFileName(settings.title || paper.title)}.docx`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5e3);
+    return stats;
+  }
 
-        triggerShowAnswers() {
-            const cb = document.querySelector('#isshowAnswer');
-            if (cb && !cb.checked) cb.click();
-            const old = document.querySelector('.tklabel-checkbox.show-answer input');
-            if (old && !old.checked) old.click();
+  // src/exporter/word.js
+  function renderAnswerBlock(question, transformFn, registry, includeParse) {
+    const parts = [];
+    const answerClean = stripMarkerPrefix(question.answerHtml, ["\u3010\u7B54\u6848\u3011"]);
+    if (answerClean) {
+      parts.push(`<div class="xkw-word-answer"><strong>\u3010\u7B54\u6848\u3011</strong>${transformFn(answerClean, { mode: "native", registry })}</div>`);
+    }
+    if (includeParse) {
+      const parseClean = stripMarkerPrefix(question.parseHtml, ["\u3010\u89E3\u6790\u3011"]);
+      if (parseClean) {
+        parts.push(`<div class="xkw-word-parse"><strong>\u3010\u89E3\u6790\u3011</strong>${transformFn(parseClean, { mode: "native", registry })}</div>`);
+      }
+    }
+    return parts.join("\n");
+  }
+  function buildBodyFragments(paper, settings, transformFn) {
+    const mode = settings.mode || "q";
+    const includeQ = mode !== "a";
+    const includeInlineA = mode === "qa" || mode === "a";
+    const answersAtEnd = mode === "qe";
+    const includeParse = settings.includeParse !== false;
+    const registry = paper.formulaRegistry || /* @__PURE__ */ new Map();
+    const title = settings.title || paper.title || "\u8BD5\u5377";
+    const chunks = [];
+    if (title) {
+      chunks.push(`<h1 class="xkw-word-title">${escapeXmlText(title)}</h1>`);
+    }
+    const endAnswers = [];
+    for (const section of paper.sections || []) {
+      if (includeQ) {
+        chunks.push(`<h2 class="xkw-word-section">${escapeXmlText(section.title)}</h2>`);
+      }
+      for (const question of section.questions || []) {
+        const bodyClean = stripMarkerPrefix(question.bodyHtml, ["\u3010\u9898\u6587\u3011"]);
+        const answerHtml = renderAnswerBlock(question, transformFn, registry, includeParse);
+        if (includeQ) {
+          const front = question.frontExplain ? `<div class="xkw-word-explain">${transformFn(question.frontExplain, { mode: "native", registry })}</div>` : "";
+          const stem = transformFn(bodyClean, { mode: "native", registry });
+          const after = question.afterExplain ? `<div class="xkw-word-explain">${transformFn(question.afterExplain, { mode: "native", registry })}</div>` : "";
+          const inlineAns = includeInlineA ? answerHtml : "";
+          chunks.push(
+            `<div class="xkw-word-question">${front}<p class="xkw-word-stem"><strong>${question.index}.</strong> ${stem}</p>${after}${inlineAns}</div>`
+          );
+        } else if (includeInlineA && answerHtml) {
+          chunks.push(
+            `<div class="xkw-word-question"><p class="xkw-word-ans-head"><strong>\u7B2C ${question.index} \u9898</strong></p>${answerHtml}</div>`
+          );
         }
-
-        waitForImages(timeout = 15000) {
-            return new Promise(resolve => {
-                const imgs = Array.from(document.querySelectorAll('img')).filter(i => i.src.includes('getAnswerAndParse'));
-                if (imgs.length === 0) return resolve();
-                let loaded = 0;
-                const timer = setTimeout(() => resolve(), timeout);
-                const checkDone = () => { loaded++; if (loaded >= imgs.length) { clearTimeout(timer); resolve(); } };
-                imgs.forEach(img => {
-                    if (img.complete) checkDone();
-                    else { img.addEventListener('load', checkDone, { once: true }); img.addEventListener('error', checkDone, { once: true }); }
-                });
-            });
+        if (answersAtEnd && answerHtml) {
+          endAnswers.push(
+            `<div class="xkw-word-question"><p class="xkw-word-ans-head"><strong>\u7B2C ${question.index} \u9898\u89E3\u6790</strong></p>${answerHtml}</div>`
+          );
         }
+      }
+    }
+    if (answersAtEnd && endAnswers.length > 0) {
+      chunks.push('<br clear="all" style="page-break-before:always;" />');
+      chunks.push('<h2 class="xkw-word-section">\u53C2\u8003\u7B54\u6848\u4E0E\u89E3\u6790</h2>');
+      chunks.push(...endAnswers);
+    }
+    return chunks.join("\n");
+  }
+  function buildWordClipboardHtml(paper, settings = {}) {
+    const font = settings.font || '"Times New Roman", "\u5B8B\u4F53", SimSun, "Songti SC", serif';
+    const size = settings.size || "16px";
+    const lineHeight = settings.lineHeight || "1.5";
+    const bodyHtml = buildBodyFragments(paper, settings, transformFormulaHtml);
+    return `<div style="font-family:${font};font-size:${size};line-height:${lineHeight};color:#000;">${bodyHtml}</div>`;
+  }
+  async function copyWordRichText(paper, settings = {}) {
+    const html = buildWordClipboardHtml(paper, settings);
+    const temp = document.createElement("div");
+    temp.innerHTML = html;
+    const plain = temp.textContent || "";
+    if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      const item = new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([plain], { type: "text/plain" })
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(plain);
+      return true;
+    }
+    return false;
+  }
 
-        removeLeadingNumber(container) {
-            const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null, false);
-            let node;
-            while (node = walker.nextNode()) {
-                if (node.textContent.match(/^\s*\d+\.\s*/)) {
-                    node.textContent = node.textContent.replace(/^\s*\d+\.\s*/, '');
-                    break;
-                }
-            }
+  // src/exporter/markdown.js
+  function sanitizeFileName2(name = "\u8BD5\u5377") {
+    return String(name || "\u8BD5\u5377").replace(/[\\/:*?"<>|]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "\u8BD5\u5377";
+  }
+  function buildMarkdownDocument(paper, settings = {}) {
+    const mode = settings.mode || "q";
+    const includeQ = mode !== "a";
+    const includeInlineA = mode === "qa" || mode === "a";
+    const answersAtEnd = mode === "qe";
+    const includeParse = settings.includeParse !== false;
+    const registry = paper.formulaRegistry || /* @__PURE__ */ new Map();
+    const title = settings.title || paper.title || "\u8BD5\u5377";
+    const lines = [`# ${title}`, ""];
+    const metaParts = [paper.grade, paper.area, paper.paperType, paper.year && `${paper.year}\u5E74`].filter(Boolean);
+    if (metaParts.length) {
+      lines.push(`> ${metaParts.join(" \xB7 ")} \xB7 \u5171 ${paper.questionCount} \u9898`, "");
+    }
+    const endAnswers = [];
+    for (const section of paper.sections || []) {
+      if (includeQ) {
+        lines.push(`## ${section.title}`, "");
+      }
+      for (const question of section.questions || []) {
+        const bodyText = transformFormulaToMarkdown(stripMarkerPrefix(question.bodyHtml, ["\u3010\u9898\u6587\u3011"]), { registry });
+        const answerText = transformFormulaToMarkdown(stripMarkerPrefix(question.answerHtml, ["\u3010\u7B54\u6848\u3011"]), { registry });
+        const parseText = includeParse ? transformFormulaToMarkdown(stripMarkerPrefix(question.parseHtml, ["\u3010\u89E3\u6790\u3011"]), { registry }) : "";
+        if (includeQ) {
+          lines.push(`**${question.index}.** ${bodyText}`, "");
+          if (includeInlineA) {
+            if (answerText) lines.push(`> **\u7B54\u6848**\uFF1A${answerText}`, "");
+            if (parseText) lines.push(`> **\u89E3\u6790**\uFF1A
+>
+> ${parseText.replace(/\n/g, "\n> ")}`, "");
+          }
+        } else if (includeInlineA) {
+          lines.push(`### \u7B2C ${question.index} \u9898`, "");
+          if (answerText) lines.push(`**\u7B54\u6848**\uFF1A${answerText}`, "");
+          if (parseText) lines.push(`**\u89E3\u6790**\uFF1A
+
+${parseText}`, "");
         }
+        if (answersAtEnd && (answerText || parseText)) {
+          const block = [`### \u7B2C ${question.index} \u9898\u89E3\u6790`, ""];
+          if (answerText) block.push(`**\u7B54\u6848**\uFF1A${answerText}`, "");
+          if (parseText) block.push(`**\u89E3\u6790**\uFF1A
 
-        isFormulaSvgImage(image) {
-            const source = String(image.getAttribute('src') || '').toLowerCase();
-            const hint = `${image.className || ''} ${image.getAttribute('alt') || ''}`.toLowerCase();
-            return /(?:\.svg(?:[?#]|$)|^data:image\/svg\+xml)/.test(source)
-                || /(?:math|formula|latex|katex|mathjax)/.test(hint);
+${parseText}`, "");
+          endAnswers.push(block.join("\n"));
         }
+      }
+    }
+    if (answersAtEnd && endAnswers.length) {
+      lines.push("---", "", "## \u53C2\u8003\u7B54\u6848\u4E0E\u89E3\u6790", "", ...endAnswers);
+    }
+    return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  }
+  function downloadMarkdownDocument(paper, settings = {}) {
+    const content = buildMarkdownDocument(paper, settings);
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${sanitizeFileName2(settings.title || paper.title)}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5e3);
+  }
+  async function copyMarkdownText(paper, settings = {}) {
+    const content = buildMarkdownDocument(paper, settings);
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(content);
+      return true;
+    }
+    return false;
+  }
 
-        preparePreviewTypography(root) {
-            root.querySelectorAll('img').forEach(image => {
-                if (!this.isFormulaSvgImage(image)) return;
-                image.classList.add('zujuanjs-formula-svg');
-                image.dataset.formulaBaseline = '14';
-                const pixelStyle = value => /^\s*\d+(?:\.\d+)?px\s*$/.test(value || '') ? Number.parseFloat(value) : 0;
-                const width = Number.parseFloat(image.getAttribute('width')) || pixelStyle(image.style.width);
-                const height = Number.parseFloat(image.getAttribute('height')) || pixelStyle(image.style.height);
-                if (Number.isFinite(width) && width > 0) image.dataset.formulaBaseWidth = String(width);
-                if (Number.isFinite(height) && height > 0) image.dataset.formulaBaseHeight = String(height);
-            });
+  // src/ui/toast.js
+  var TOAST_STYLE_ID = "xkw-toast-style";
+  var TOAST_ID = "xkw-toast-banner";
+  var TOAST_CSS = `
+  #${TOAST_ID} {
+    position: fixed !important;
+    top: calc(68px + env(safe-area-inset-top, 0px)) !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 2147483640 !important;
+    max-width: min(420px, calc(100vw - 28px)) !important;
+    background: rgba(15, 23, 42, 0.92) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    color: #f8fafc !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    padding: 9px 16px !important;
+    border-radius: 14px !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    line-height: 1.45 !important;
+    text-align: center !important;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28) !important;
+    pointer-events: none !important;
+    transition: opacity 0.2s ease !important;
+  }
+`;
+  var hideTimer = null;
+  function showToast(message, durationMs = 2600) {
+    injectStyle(TOAST_CSS, TOAST_STYLE_ID);
+    let toast = document.getElementById(TOAST_ID);
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = TOAST_ID;
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.style.opacity = "1";
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (toast) toast.style.opacity = "0";
+      setTimeout(() => toast?.remove(), 220);
+    }, durationMs);
+  }
+  function hideToast() {
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    const toast = document.getElementById(TOAST_ID);
+    if (toast) {
+      toast.style.opacity = "0";
+      setTimeout(() => toast.remove(), 180);
+    }
+  }
 
-            const chinese = '[\\u3400-\\u9fff\\uf900-\\ufaff]';
-            const roots = root.querySelectorAll('.zujuanjs-question-body, .zujuanjs-answer-item, .zujuanjs-section-title');
-            roots.forEach(container => {
-                const nodes = [];
-                const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-                    acceptNode: node => {
-                        const parent = node.parentElement;
-                        if (!parent || !node.textContent || !/[A-Za-z]/.test(node.textContent) || !new RegExp(chinese).test(node.textContent)) {
-                            return NodeFilter.FILTER_REJECT;
-                        }
-                        return parent.closest('script, style, svg, math, mjx-container, .MathJax, .katex, code, pre, .zh-latin-gap')
-                            ? NodeFilter.FILTER_REJECT
-                            : NodeFilter.FILTER_ACCEPT;
-                    }
-                });
-                let node;
-                while (node = walker.nextNode()) nodes.push(node);
-
-                nodes.forEach(textNode => {
-                    const text = textNode.textContent;
-                    const separated = text
-                        .replace(new RegExp(`(${chinese})(?=[A-Za-z])`, 'g'), '$1\\u0000')
-                        .replace(new RegExp(`([A-Za-z])(?=${chinese})`, 'g'), '$1\\u0000');
-                    if (separated === text) return;
-                    const fragment = document.createDocumentFragment();
-                    separated.split('\\u0000').forEach((part, index, parts) => {
-                        if (part) fragment.appendChild(document.createTextNode(part));
-                        if (index < parts.length - 1) {
-                            const gap = document.createElement('span');
-                            gap.className = 'zh-latin-gap';
-                            gap.setAttribute('aria-hidden', 'true');
-                            fragment.appendChild(gap);
-                        }
-                    });
-                    textNode.replaceWith(fragment);
-                });
-            });
+  // src/preview/document-builder.js
+  function wrapBreakLines(html = "") {
+    if (!/<br\s*\/?>/i.test(html)) return html;
+    const segments = String(html).split(/<br\s*\/?>/i).map((seg) => seg.trim()).filter(Boolean);
+    if (segments.length <= 1) return html;
+    return segments.map((seg) => `<div class="xkw-line">${seg}</div>`).join("");
+  }
+  function buildAnswerHtml(question, options) {
+    const { formulaMode, registry, includeParse } = options;
+    const parts = [];
+    const answerClean = stripMarkerPrefix(question.answerHtml, ["\u3010\u7B54\u6848\u3011"]);
+    if (answerClean) {
+      const rendered = wrapBreakLines(transformFormulaHtml(answerClean, { mode: formulaMode, registry }));
+      parts.push(`<div class="xkw-answer-row"><span class="xkw-tag-label">\u3010\u7B54\u6848\u3011</span><div class="xkw-answer-content">${rendered}</div></div>`);
+    }
+    if (includeParse) {
+      const parseClean = stripMarkerPrefix(question.parseHtml, ["\u3010\u89E3\u6790\u3011", "\u3010\u8BE6\u89E3\u3011"]);
+      if (parseClean) {
+        const rendered = wrapBreakLines(transformFormulaHtml(parseClean, { mode: formulaMode, registry }));
+        parts.push(`<div class="xkw-parse-row"><span class="xkw-tag-label">\u3010\u89E3\u6790\u3011</span><div class="xkw-parse-content">${rendered}</div></div>`);
+      }
+    }
+    if (!parts.length) return "";
+    return `<div class="xkw-answer-block">${parts.join("")}</div>`;
+  }
+  function buildPreviewContentHtml(paper, settings = {}) {
+    const mode = settings.mode || "q";
+    const formulaMode = settings.formulaMode || "native";
+    const includeQ = mode !== "a";
+    const includeInlineA = mode === "qa" || mode === "a";
+    const answersAtEnd = mode === "qe";
+    const includeParse = settings.includeParse !== false;
+    const title = settings.title !== void 0 && settings.title !== "" ? settings.title : paper.title || "\u8BD5\u5377";
+    const registry = paper.formulaRegistry || /* @__PURE__ */ new Map();
+    const chunks = [];
+    chunks.push(
+      `<div class="xkw-print-title" data-document-title="true"${title ? "" : ' style="display:none;"'}>${escapeXmlText(title)}</div>`
+    );
+    const endAnswers = [];
+    for (const section of paper.sections || []) {
+      if (includeQ) {
+        chunks.push(`<div class="xkw-section-title">${escapeXmlText(section.title)}</div>`);
+      }
+      for (const question of section.questions || []) {
+        const answerHtml = buildAnswerHtml(question, { formulaMode, registry, includeParse });
+        if (includeQ) {
+          const bodyClean = stripMarkerPrefix(question.bodyHtml, ["\u3010\u9898\u6587\u3011"]);
+          const bodyRendered = transformFormulaHtml(bodyClean, { mode: formulaMode, registry });
+          const frontHtml = question.frontExplain ? `<div class="xkw-explain">${transformFormulaHtml(question.frontExplain, { mode: formulaMode, registry })}</div>` : "";
+          const afterHtml = question.afterExplain ? `<div class="xkw-explain">${transformFormulaHtml(question.afterExplain, { mode: formulaMode, registry })}</div>` : "";
+          const inlineAns = includeInlineA ? answerHtml : "";
+          chunks.push(
+            `<div class="q-wrapper" data-block-id="question-${question.index}" data-block-label="${escapeHtmlAttr(`\u7B2C ${question.index} \u9898`)}" tabindex="0" aria-label="${escapeHtmlAttr(`\u7B2C ${question.index} \u9898`)}"><div class="xkw-question">${frontHtml}<div class="xkw-question-layout"><span class="xkw-question-number">${question.index}.</span><div class="xkw-question-body">${bodyRendered}${afterHtml}${inlineAns}</div></div></div></div>`
+          );
+        } else if (includeInlineA && answerHtml) {
+          chunks.push(
+            `<div class="q-wrapper" data-block-id="answer-${question.index}" data-block-label="${escapeHtmlAttr(`\u7B2C ${question.index} \u9898\u89E3\u6790`)}" tabindex="0" aria-label="${escapeHtmlAttr(`\u7B2C ${question.index} \u9898\u89E3\u6790`)}"><div class="xkw-answer-item"><div class="xkw-answer-title">\u7B2C ${question.index} \u9898\u89E3\u6790</div>${answerHtml}</div></div>`
+          );
         }
-
-        generatePreviewHTML(includeQ, includeA, atEnd, font, size, lineHeight, title, pageFont, pageSize, pageBold, layoutOptions = {}) {
-            const marginValues = String(layoutOptions.pageMargins || '18,15,22,15')
-                .split(',')
-                .map(value => Number(value));
-            const validMargins = marginValues.length === 4 && marginValues.every(value => Number.isFinite(value) && value >= 8 && value <= 55);
-            const [marginTop, marginRight, marginBottom, marginLeft] = validMargins ? marginValues : [18, 15, 22, 15];
-            const contentWidth = 210 - marginLeft - marginRight;
-            const contentHeight = 297 - marginTop - marginBottom;
-            const footerBottom = Math.max(5, Math.min(9, marginBottom / 3));
-            const questionSpacing = Math.max(0, Math.min(32, Number(layoutOptions.questionSpacing) || 10));
-            const previewLayout = layoutOptions.previewLayout === 'single' ? 'single' : 'double';
-            const rawPreviewZoom = String(layoutOptions.previewZoom || 'auto');
-            const numericPreviewZoom = Number(rawPreviewZoom);
-            const previewZoom = rawPreviewZoom === 'auto'
-                ? 'auto'
-                : String(Math.max(0.25, Math.min(2, Number.isFinite(numericPreviewZoom) ? numericPreviewZoom : 1)));
-            const titleSize = Math.max(18, Math.min(36, Number(layoutOptions.titleSize) || 24));
-            const showPageNumber = layoutOptions.showPageNumber !== false;
-            const paragraphSpacing = Math.max(0, Math.min(24, Number(layoutOptions.paragraphSpacing) || 8));
-            const contentAlign = ['left', 'justify'].includes(layoutOptions.contentAlign) ? layoutOptions.contentAlign : 'left';
-            const numberGap = Math.max(0.2, Math.min(2, Number(layoutOptions.numberGap) || 0.55));
-            const answerRowHeight = Math.max(1, Math.min(6, Number(layoutOptions.answerRowHeight) || 1.8));
-            const pageGap = Math.max(8, Math.min(48, Number(layoutOptions.pageGap) || 20));
-            const editorPanelWidth = Math.max(280, Math.min(520, Number(layoutOptions.editorPanelWidth) || 340));
-            const editorPanelTab = layoutOptions.editorPanelTab === 'page' ? 'page' : 'document';
-            const editorOpen = layoutOptions.editorOpen !== false;
-            const documentEdits = layoutOptions.documentEdits && typeof layoutOptions.documentEdits === 'object'
-                ? layoutOptions.documentEdits
-                : {};
-            const readingAnchor = layoutOptions.readingAnchor && typeof layoutOptions.readingAnchor === 'object'
-                ? layoutOptions.readingAnchor
-                : null;
-            const previewSettingsJson = JSON.stringify({
-                mode: layoutOptions.mode || 'q', font, size, lineHeight, title, titleSize: `${titleSize}px`,
-                pageFont, pageSize, pageBold, showPageNumber, pageMargins: `${marginTop},${marginRight},${marginBottom},${marginLeft}`,
-                questionSpacing: String(questionSpacing), previewLayout, previewZoom,
-                paragraphSpacing: String(paragraphSpacing), contentAlign, numberGap: String(numberGap),
-                answerRowHeight: String(answerRowHeight), pageGap: String(pageGap),
-                editorPanelWidth: String(editorPanelWidth), editorPanelTab, editorOpen, documentEdits, readingAnchor
-            }).replace(/</g, '\\u003c');
-            const tempDiv = document.createElement('div');
-
-            const titleEl = document.createElement('div');
-            titleEl.className = 'zujuanjs-print-title';
-            titleEl.dataset.documentTitle = 'true';
-            titleEl.style.fontFamily = font;
-            titleEl.style.fontSize = `${titleSize}px`;
-            titleEl.style.display = title ? '' : 'none';
-            titleEl.textContent = title;
-            tempDiv.appendChild(titleEl);
-
-            const answersEndList = [];
-            let questionIndex = 1;
-
-            document.querySelectorAll('.sec-title, .tk-quest-item.quesroot').forEach(node => {
-                if (node.classList.contains('sec-title')) {
-                    const span = node.querySelector('span');
-                    if (span) {
-                        const section = document.createElement('div');
-                        section.className = 'zujuanjs-section-title';
-                        section.style.fontFamily = font;
-                        section.textContent = span.textContent.trim();
-                        tempDiv.appendChild(section);
-                    }
-                    return;
-                }
-
-                const wrap = node.querySelector('.wrapper.quesdiv');
-                if (!wrap) return;
-
-                const qWrapper = document.createElement('div');
-                qWrapper.className = 'q-wrapper';
-                qWrapper.dataset.blockId = `question-${questionIndex}`;
-                qWrapper.dataset.blockLabel = `第 ${questionIndex} 题`;
-                qWrapper.tabIndex = 0;
-                qWrapper.setAttribute('aria-label', `第 ${questionIndex} 题`);
-
-                const qDiv = document.createElement('div');
-                qDiv.className = 'zujuanjs-question';
-                qDiv.style.fontFamily = font;
-                qDiv.style.fontSize = size;
-                qDiv.style.lineHeight = lineHeight;
-                let questionBody = null;
-
-                if (includeQ) {
-                    const cnt = wrap.querySelector('.exam-item__cnt');
-                    if (cnt) {
-                        const cntClone = cnt.cloneNode(true);
-                        this.removeLeadingNumber(cntClone);
-                        const questionLayout = document.createElement('div');
-                        questionLayout.className = 'zujuanjs-question-layout';
-                        const numSpan = document.createElement('span');
-                        numSpan.className = 'zujuanjs-question-number';
-                        numSpan.textContent = `${questionIndex}.`;
-                        questionBody = document.createElement('div');
-                        questionBody.className = 'zujuanjs-question-body';
-                        questionBody.appendChild(cntClone);
-                        questionLayout.appendChild(numSpan);
-                        questionLayout.appendChild(questionBody);
-                        qDiv.appendChild(questionLayout);
-                    }
-                }
-
-                const opt = wrap.querySelector('.exam-item__opt');
-                if (opt) {
-                    const optClone = opt.cloneNode(true);
-                    optClone.querySelector('.knowledge-box')?.remove();
-
-                    if (includeA) {
-                        (questionBody || qDiv).appendChild(optClone);
-                    } else if (atEnd) {
-                        const answerWrap = document.createElement('div');
-                        answerWrap.className = 'zujuanjs-answer-item';
-                        answerWrap.style.fontFamily = font;
-                        answerWrap.style.fontSize = size;
-                        answerWrap.style.lineHeight = lineHeight;
-                        const answerHeader = document.createElement('div');
-                        answerHeader.className = 'zujuanjs-answer-title';
-                        answerHeader.style.fontFamily = font;
-                        answerHeader.textContent = `第 ${questionIndex} 题解析`;
-                        answerWrap.appendChild(answerHeader);
-                        answerWrap.appendChild(optClone);
-
-                        const ansWrapper = document.createElement('div');
-                        ansWrapper.className = 'q-wrapper';
-                        ansWrapper.dataset.blockId = `answer-${questionIndex}`;
-                        ansWrapper.dataset.blockLabel = `第 ${questionIndex} 题解析`;
-                        ansWrapper.tabIndex = 0;
-                        ansWrapper.setAttribute('aria-label', `第 ${questionIndex} 题解析`);
-                        ansWrapper.appendChild(answerWrap);
-                        answersEndList.push(ansWrapper);
-                    }
-                }
-
-                qWrapper.appendChild(qDiv);
-                tempDiv.appendChild(qWrapper);
-                questionIndex++;
-            });
-
-            if (atEnd && answersEndList.length) {
-                const section = document.createElement('div');
-                section.className = 'zujuanjs-section-title';
-                section.style.fontFamily = font;
-                section.textContent = '答案与解析';
-                tempDiv.appendChild(section);
-                answersEndList.forEach(a => tempDiv.appendChild(a));
-            }
-
-            this.preparePreviewTypography(tempDiv);
-
-            tempDiv.querySelectorAll('img').forEach(img => {
-                if (img.src) img.setAttribute('src', img.src);
-            });
-
-            const contentHtml = tempDiv.innerHTML;
-            const fontWeight = pageBold ? 'bold' : 'normal';
-
-            return `
-            <!DOCTYPE html>
-            <html lang="zh-CN">
-            <head>
-                <meta charset="UTF-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>A4 试卷预览</title>
-                <link rel="stylesheet" href="https://cdn.staticfile.net/twitter-bootstrap/5.3.3/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous" referrerpolicy="no-referrer" data-zujuan-ui="bootstrap">
-                <style>
-                    body { margin: 0; background: #525659; font-family: sans-serif; padding-bottom: 40px; }
-
-                    .preview-toolbar {
-                        position: fixed; top: 0; left: 0; right: 0; height: 50px;
-                        background: #333; color: #fff; display: flex; align-items: center;
-                        justify-content: center; gap: 15px; z-index: 1000;
-                        box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-                    }
-                    .preview-toolbar button {
-                        background: #1677ff; color: #fff; border: none; padding: 8px 22px;
-                        border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 500;
-                        transition: background 0.2s;
-                    }
-                    .preview-toolbar button:hover { background: #4096ff; }
-                    .preview-toolbar button.close { background: #ff4d4f; }
-                    .preview-toolbar button.close:hover { background: #ff7875; }
-                    .preview-hint { font-size: 12px; color: #aaa; margin-right: 20px; }
-
-                    /* A4 纸张渲染 */
-                    .paper-container { padding-top: 70px; }
-                    .paper {
-                        width: 210mm;
-                        min-height: 297mm;
-                        background: #fff;
-                        margin: 0 auto 20px;
-                        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-                        box-sizing: border-box;
-                        position: relative;
-                        overflow: hidden;
-                    }
-                    .paper-inner {
-                        padding: 18mm 15mm 22mm 15mm;
-                        position: relative;
-                        box-sizing: border-box;
-                        min-height: 297mm;
-                    }
-                    .content-wrapper { position: relative; z-index: 2; }
-
-                    .q-wrapper { position: relative; padding-top: 15px; margin-bottom: 10px; page-break-inside: avoid; }
-                    .q-toolbar {
-                        position: absolute; top: -12px; right: 0;
-                        background: rgba(22, 119, 255, 0.9); border-radius: 4px; padding: 2px;
-                        display: flex; gap: 2px; opacity: 0; transition: opacity 0.2s; z-index: 10;
-                    }
-                    .q-wrapper:hover .q-toolbar,
-                    .q-wrapper:focus-within .q-toolbar { opacity: 1; }
-                    .q-toolbar button {
-                        background: transparent; color: #fff; border: none;
-                        padding: 3px 8px; font-size: 11px; cursor: pointer; border-radius: 2px;
-                    }
-                    .q-toolbar button:hover { background: rgba(255,255,255,0.2); }
-
-                    .answer-blank,
-                    .answer-blank-large {
-                        display: block;
-                        width: 100%;
-                        margin-top: 4px;
-                        border: 0;
-                        background: transparent;
-                        page-break-inside: avoid;
-                    }
-                    .answer-blank { height: 2.5em; }
-                    .answer-blank-large { height: 12em; }
-
-                    /* JS 动态插入的自然分页占位符 */
-                    .auto-page-spacer {
-                        position: relative;
-                        width: 100%;
-                        pointer-events: none;
-                    }
-                    .page-break-line {
-                        position: absolute;
-                        bottom: 0;
-                        left: 0;
-                        right: 0;
-                        border-bottom: 2px dashed #1677ff;
-                        color: #1677ff;
-                        font-size: 12px;
-                        text-align: center;
-                        padding-bottom: 5px;
-                        background: #fff;
-                    }
-
-                    /* 用户手动插入的分页符 (红色) */
-                    .page-break {
-                        border-top: 2px dashed #ff4d4f; margin: 15px 0; position: relative; height: 0; z-index: 3; page-break-inside: avoid;
-                    }
-                    .page-break::after {
-                        content: "↓ 强制分页符 (打印时在此处换页) ↓";
-                        position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
-                        background: #fff; color: #ff4d4f; font-size: 12px; padding: 0 8px; white-space: nowrap;
-                    }
-
-                    .zujuanjs-section-title { font-size: 1.25em; font-weight: bold; margin: 22px 0 12px; border-left: 4px solid #000; padding-left: 8px; page-break-inside: avoid; }
-                    .zujuanjs-print-title { font-size: 24px; text-align: center; font-weight: bold; margin: 15px 0 30px; line-height: 1.4; page-break-inside: avoid; }
-                    .zujuanjs-question { margin-bottom: 18px; padding: 4px 0; border-bottom: none; }
-                    .zujuanjs-question-number { font-weight: bold; white-space: pre; }
-                    .zujuanjs-answer-item { margin-bottom: 18px; padding: 4px 0; border: none; }
-                    .zujuanjs-answer-title { font-weight: bold; margin-bottom: 6px; }
-                    img { max-width: 100%; }
-
-                    @media print {
-                        body { background: #fff; margin: 0; padding: 0; }
-                        .preview-toolbar { display: none !important; }
-                        .paper-container { padding: 0; }
-                        .paper {
-                            width: 100%; min-height: 0; margin: 0; box-shadow: none; padding: 0; overflow: visible;
-                        }
-                        .paper-inner { padding: 0; min-height: 0; }
-                        .q-toolbar { display: none !important; }
-                        .page-break-line { display: none !important; }
-                        .page-break {
-                            border: none; margin: 0; height: 0;
-                        }
-                        .page-break::after { display: none; }
-
-                        .zujuanjs-print-title, .zujuanjs-section-title, .zujuanjs-question, .zujuanjs-answer-item, .zujuanjs-answer-title {
-                            color: #000 !important;
-                        }
-                        .zujuanjs-section-title { border-left-color: #000 !important; }
-                        img { filter: grayscale(100%) contrast(120%); }
-                        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-                    }
-
-                    /* ===== 5.3: 类 Word 的独立 A4 多页预览 ===== */
-                    #source-content { display: none !important; }
-                    .paper-container {
-                        padding: 70px 24px 40px;
-                        display: flex;
-                        flex-direction: column;
-                        align-items: center;
-                        gap: 20px;
-                        overflow-x: auto;
-                    }
-                    .paper {
-                        width: 210mm;
-                        height: 297mm;
-                        min-height: 297mm;
-                        margin: 0;
-                        flex: 0 0 auto;
-                        overflow: hidden;
-                        background: #fff;
-                        box-shadow: 0 4px 14px rgba(0,0,0,0.38);
-                        position: relative;
-                        box-sizing: border-box;
-                    }
-                    .paper-content {
-                        position: absolute;
-                        top: 18mm;
-                        right: 15mm;
-                        bottom: 22mm;
-                        left: 15mm;
-                        width: 180mm;
-                        height: 257mm;
-                        overflow: hidden;
-                        box-sizing: border-box;
-                        display: flow-root;
-                        font-family: ${font};
-                        font-size: ${size};
-                        line-height: ${lineHeight};
-                    }
-                    .paper-content img { max-height: 245mm; object-fit: contain; }
-                    .page-footer {
-                        position: absolute;
-                        left: 15mm;
-                        right: 15mm;
-                        bottom: 7mm;
-                        text-align: center;
-                        color: #000;
-                        font-family: ${pageFont};
-                        font-size: ${pageSize};
-                        font-weight: ${fontWeight};
-                        line-height: 1;
-                    }
-                    .q-wrapper {
-                        position: relative;
-                        padding-top: 3px;
-                        margin-bottom: 10px;
-                        break-inside: auto;
-                        page-break-inside: auto;
-                    }
-                    .q-wrapper.continued-from-previous { padding-top: 0; }
-                    .q-wrapper.continues-on-next { margin-bottom: 0; }
-                    .q-wrapper.continues-on-next .zujuanjs-question,
-                    .q-wrapper.continues-on-next .zujuanjs-answer-item { margin-bottom: 0; }
-                    .q-wrapper.continued-from-previous .zujuanjs-question,
-                    .q-wrapper.continued-from-previous .zujuanjs-answer-item { padding-top: 0; }
-                    .q-toolbar { top: -14px; }
-                    .manual-break-indicator {
-                        position: absolute;
-                        left: 0;
-                        right: 0;
-                        bottom: 0;
-                        border-bottom: 1px dashed #ff4d4f;
-                        color: #ff4d4f;
-                        font-size: 11px;
-                        line-height: 18px;
-                        text-align: center;
-                        pointer-events: none;
-                    }
-                    .preview-page-count { min-width: 52px; font-size: 12px; color: #d0d0d0; }
-
-                    @media screen and (max-width: 850px) {
-                        .paper-container { align-items: flex-start; padding-left: 12px; padding-right: 12px; }
-                        .preview-hint { display: none; }
-                        .preview-toolbar { justify-content: flex-start; padding: 0 10px; box-sizing: border-box; }
-                    }
-
-                    @media print {
-                        @page { size: A4; margin: 0 !important; }
-                        html, body { width: 210mm; margin: 0 !important; padding: 0 !important; background: #fff; }
-                        .paper-container { display: block; padding: 0; margin: 0; overflow: visible; }
-                        .paper {
-                            width: 210mm;
-                            height: 297mm;
-                            min-height: 297mm;
-                            margin: 0;
-                            box-shadow: none;
-                            overflow: hidden;
-                            break-after: page;
-                            page-break-after: always;
-                        }
-                        .paper:last-child { break-after: auto; page-break-after: auto; }
-                        .paper-content { top: 18mm; right: 15mm; bottom: 22mm; left: 15mm; width: 180mm; height: 257mm; }
-                        .q-toolbar, .manual-break-indicator { display: none !important; }
-                    }
-
-                    /* ===== 5.4: 双页并排、自动缩放与精简工具栏 ===== */
-                    :root {
-                        --preview-scale: 1;
-                        --paper-display-width: 793.7px;
-                        --paper-display-height: 1122.52px;
-                    }
-                    html { scrollbar-gutter: stable; }
-                    body { min-height: 100vh; padding: 0; background: #45484b; letter-spacing: 0; }
-                    .preview-toolbar {
-                        height: 56px;
-                        padding: 0 14px;
-                        justify-content: space-between;
-                        gap: 12px;
-                        background: #202224;
-                        box-shadow: 0 1px 5px rgba(0,0,0,0.35);
-                        box-sizing: border-box;
-                    }
-                    .toolbar-section { display: flex; align-items: center; gap: 8px; min-width: 0; }
-                    .toolbar-segment,
-                    .zoom-control {
-                        display: flex;
-                        align-items: center;
-                        height: 34px;
-                        padding: 2px;
-                        border: 1px solid #45484b;
-                        border-radius: 6px;
-                        background: #2b2e31;
-                        box-sizing: border-box;
-                    }
-                    .preview-toolbar button {
-                        height: 28px;
-                        min-width: 30px;
-                        padding: 0 9px;
-                        border: 0;
-                        border-radius: 4px;
-                        background: transparent;
-                        color: #d6d9dc;
-                        font-size: 12px;
-                        font-weight: 500;
-                        line-height: 28px;
-                        letter-spacing: 0;
-                        white-space: nowrap;
-                    }
-                    .preview-toolbar button:hover { background: #3b3f43; color: #fff; }
-                    .preview-toolbar button.active { background: #fff; color: #202224; }
-                    .preview-toolbar .print-action {
-                        height: 34px;
-                        padding: 0 15px;
-                        border-radius: 5px;
-                        background: #1677ff;
-                        color: #fff;
-                        line-height: 34px;
-                    }
-                    .preview-toolbar .print-action:hover { background: #0f68df; }
-                    .preview-toolbar button.close {
-                        width: 34px;
-                        height: 34px;
-                        min-width: 34px;
-                        padding: 0;
-                        border-radius: 5px;
-                        background: transparent;
-                        color: #d6d9dc;
-                        font-size: 20px;
-                        line-height: 32px;
-                    }
-                    .preview-toolbar button.close:hover { background: #c9363e; color: #fff; }
-                    .zoom-control button { padding: 0; font-size: 18px; font-weight: 400; }
-                    .zoom-value { min-width: 48px !important; padding: 0 4px !important; font-variant-numeric: tabular-nums; }
-                    .preview-page-count {
-                        min-width: 48px;
-                        color: #b9bdc1;
-                        font-size: 12px;
-                        font-variant-numeric: tabular-nums;
-                        white-space: nowrap;
-                    }
-                    .paper-container {
-                        display: grid;
-                        align-items: start;
-                        justify-content: safe center;
-                        gap: 20px;
-                        padding: 76px 20px 40px;
-                        overflow: visible;
-                        box-sizing: border-box;
-                    }
-                    .paper-container.layout-single { grid-template-columns: var(--paper-display-width); }
-                    .paper-container.layout-double { grid-template-columns: repeat(2, var(--paper-display-width)); }
-                    .paper-shell {
-                        width: var(--paper-display-width);
-                        height: var(--paper-display-height);
-                        position: relative;
-                        overflow: visible;
-                    }
-                    .paper {
-                        width: 210mm;
-                        height: 297mm;
-                        min-height: 297mm;
-                        margin: 0;
-                        transform: scale(var(--preview-scale));
-                        transform-origin: top left;
-                        box-shadow: 0 3px 12px rgba(0,0,0,0.4);
-                    }
-                    .paper-content {
-                        top: ${marginTop}mm;
-                        right: ${marginRight}mm;
-                        bottom: ${marginBottom}mm;
-                        left: ${marginLeft}mm;
-                        width: ${contentWidth}mm;
-                        height: ${contentHeight}mm;
-                    }
-                    .paper-content img { max-height: ${Math.max(20, contentHeight - 12)}mm; }
-                    .page-footer {
-                        left: ${marginLeft}mm;
-                        right: ${marginRight}mm;
-                        bottom: ${footerBottom}mm;
-                    }
-                    .q-wrapper { margin-bottom: ${questionSpacing}px; }
-                    .zujuanjs-question, .zujuanjs-answer-item { margin-bottom: 0; }
-
-                    @media screen and (max-width: 680px) {
-                        .preview-toolbar { padding: 0 8px; gap: 7px; overflow-x: auto; }
-                        .toolbar-section { gap: 5px; }
-                        .preview-toolbar .print-action { width: 34px; min-width: 34px; padding: 0; font-size: 16px; }
-                        .print-action-label { display: none; }
-                        .paper-container { padding-left: 12px; padding-right: 12px; gap: 12px; }
-                    }
-
-                    @media print {
-                        .paper-container { display: block !important; padding: 0 !important; }
-                        .paper-shell {
-                            width: 210mm !important;
-                            height: 297mm !important;
-                            margin: 0 !important;
-                            break-after: page;
-                            page-break-after: always;
-                        }
-                        .paper-shell:last-child { break-after: auto; page-break-after: auto; }
-                        .paper {
-                            transform: none !important;
-                            break-after: auto !important;
-                            page-break-after: auto !important;
-                        }
-                        .paper-content {
-                            top: ${marginTop}mm;
-                            right: ${marginRight}mm;
-                            bottom: ${marginBottom}mm;
-                            left: ${marginLeft}mm;
-                            width: ${contentWidth}mm;
-                            height: ${contentHeight}mm;
-                        }
-                    }
-
-                    /* ===== 5.5: 预览内实时排版工具 ===== */
-                    :root {
-                        --question-font: ${font};
-                        --question-size: ${size};
-                        --question-line-height: ${lineHeight};
-                        --page-font: ${pageFont};
-                        --page-size: ${pageSize};
-                        --page-weight: ${fontWeight};
-                        --page-margin-top: ${marginTop}mm;
-                        --page-margin-right: ${marginRight}mm;
-                        --page-margin-bottom: ${marginBottom}mm;
-                        --page-margin-left: ${marginLeft}mm;
-                        --page-content-width: ${contentWidth}mm;
-                        --page-content-height: ${contentHeight}mm;
-                        --page-image-max-height: ${Math.max(20, contentHeight - 12)}mm;
-                        --page-footer-bottom: ${footerBottom}mm;
-                        --question-spacing: ${questionSpacing}px;
-                        --title-size: ${titleSize}px;
-                    }
-                    .editor-toggle { font-size: 17px !important; }
-                    .editor-panel {
-                        position: fixed;
-                        top: 56px;
-                        right: 0;
-                        bottom: 0;
-                        z-index: 900;
-                        width: 318px;
-                        border-left: 1px solid #d8dadd;
-                        background: #fff;
-                        box-shadow: -4px 0 16px rgba(0,0,0,0.14);
-                        transform: translateX(100%);
-                        transition: transform 0.18s ease;
-                        overflow-y: auto;
-                        overscroll-behavior: contain;
-                    }
-                    .editor-panel.editor-initializing { transition: none; }
-                    body.editor-open .editor-panel { transform: translateX(0); }
-                    body.editor-open .paper-container { padding-right: 338px; }
-                    .editor-panel-header {
-                        position: sticky;
-                        top: 0;
-                        z-index: 2;
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        height: 48px;
-                        padding: 0 12px 0 16px;
-                        border-bottom: 1px solid #e5e7ea;
-                        background: #fff;
-                        color: #202124;
-                        font-size: 14px;
-                        font-weight: 650;
-                        box-sizing: border-box;
-                    }
-                    .editor-panel-header button {
-                        width: 28px;
-                        height: 28px;
-                        padding: 0;
-                        border: 0;
-                        border-radius: 4px;
-                        background: transparent;
-                        color: #555b61;
-                        font-size: 20px;
-                        line-height: 26px;
-                        cursor: pointer;
-                    }
-                    .editor-panel-header button:hover { background: #eef0f2; color: #1e2328; }
-                    .editor-section { padding: 13px 16px; border-bottom: 1px solid #eceef0; }
-                    .editor-section-title { margin: 0 0 10px; color: #34383d; font-size: 12px; font-weight: 650; }
-                    .editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-                    .editor-field { display: grid; gap: 5px; min-width: 0; color: #6d737a; font-size: 11px; }
-                    .editor-field.wide { grid-column: 1 / -1; }
-                    .editor-field input,
-                    .editor-field select {
-                        width: 100%;
-                        height: 32px;
-                        padding: 0 8px;
-                        border: 1px solid #d3d7db;
-                        border-radius: 4px;
-                        background: #fff;
-                        color: #25292d;
-                        font: inherit;
-                        font-size: 12px;
-                        box-sizing: border-box;
-                        outline: none;
-                    }
-                    .editor-field input:focus,
-                    .editor-field select:focus { border-color: #1677ff; box-shadow: 0 0 0 2px rgba(22,119,255,0.14); }
-                    .editor-margin-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-                    .editor-margin-grid .editor-field { gap: 3px; font-size: 10px; }
-                    .editor-margin-grid input { padding: 0 5px; text-align: center; }
-                    .editor-check { display: flex; align-items: center; gap: 7px; min-height: 32px; color: #34383d; font-size: 12px; }
-                    .editor-check input { width: 15px; height: 15px; margin: 0; accent-color: #1677ff; }
-                    .editor-reset {
-                        width: 100%;
-                        height: 32px;
-                        border: 1px solid #d3d7db;
-                        border-radius: 4px;
-                        background: #fff;
-                        color: #40454a;
-                        font-size: 12px;
-                        cursor: pointer;
-                    }
-                    .editor-reset:hover { border-color: #9ba1a7; background: #f7f8f9; }
-                    .paper-content {
-                        top: var(--page-margin-top) !important;
-                        right: var(--page-margin-right) !important;
-                        bottom: var(--page-margin-bottom) !important;
-                        left: var(--page-margin-left) !important;
-                        width: var(--page-content-width) !important;
-                        height: var(--page-content-height) !important;
-                        font-family: var(--question-font) !important;
-                        font-size: var(--question-size) !important;
-                        line-height: var(--question-line-height) !important;
-                    }
-                    .paper-content img { max-height: var(--page-image-max-height) !important; }
-                    .page-footer {
-                        left: var(--page-margin-left) !important;
-                        right: var(--page-margin-right) !important;
-                        bottom: var(--page-footer-bottom) !important;
-                        font-family: var(--page-font) !important;
-                        font-size: var(--page-size) !important;
-                        font-weight: var(--page-weight) !important;
-                    }
-                    .q-wrapper { margin-bottom: var(--question-spacing) !important; }
-                    .zujuanjs-print-title { font-size: var(--title-size) !important; }
-                    .zujuanjs-question-layout {
-                        display: grid;
-                        grid-template-columns: max-content minmax(0, 1fr);
-                        column-gap: 0.55em;
-                        align-items: start;
-                        width: 100%;
-                        min-width: 0;
-                    }
-                    .zujuanjs-question-number {
-                        grid-column: 1;
-                        font-weight: bold;
-                        white-space: nowrap;
-                    }
-                    .zujuanjs-question-number.continuation-placeholder { visibility: hidden; }
-                    .zujuanjs-question-body {
-                        grid-column: 2;
-                        min-width: 0;
-                    }
-                    .zujuanjs-question-body > .exam-item__cnt,
-                    .zujuanjs-question-body > .exam-item__opt { min-width: 0; }
-                    .zujuanjs-question-body > .exam-item__cnt > :first-child,
-                    .zujuanjs-question-body > :first-child { margin-top: 0 !important; }
-                    .zujuanjs-question-body > .exam-item__opt:last-child,
-                    .zujuanjs-question-body > :last-child { margin-bottom: 0; }
-                    @media screen and (max-width: 680px) {
-                        .editor-panel {
-                            top: auto;
-                            left: 0;
-                            width: auto;
-                            max-height: min(68vh, 560px);
-                            border-top: 1px solid #d8dadd;
-                            border-left: 0;
-                            transform: translateY(110%);
-                            box-shadow: 0 -4px 16px rgba(0,0,0,0.18);
-                        }
-                        body.editor-open .paper-container {
-                            padding-right: 12px;
-                            padding-bottom: calc(min(68vh, 560px) + 24px);
-                        }
-                        body.editor-open .editor-panel { transform: translateY(0); }
-                    }
-                    @media print {
-                        .editor-panel, .editor-toggle { display: none !important; }
-                        .paper-container { padding-right: 0 !important; }
-                    }
-
-                    .preview-toolbar > .toolbar-section:first-child,
-                    .preview-toolbar > .toolbar-section:last-child { flex: 1 1 0; }
-                    .preview-toolbar > .toolbar-section:last-child { justify-content: flex-end; }
-                    .preview-toolbar > .toolbar-section:nth-child(2) { flex: 0 0 auto; }
-                    .preview-toolbar .btn-group {
-                        display: inline-flex;
-                        align-items: center;
-                        height: 34px;
-                        padding: 0;
-                        border: 0;
-                        border-radius: 6px;
-                        background: #2b2e31;
-                        overflow: hidden;
-                        vertical-align: middle;
-                    }
-                    .preview-toolbar .btn,
-                    .q-toolbar .btn,
-                    .editor-panel .btn,
-                    .editor-panel .form-control,
-                    .editor-panel .form-select,
-                    .editor-panel .form-check-input { box-sizing: border-box; }
-                    .preview-toolbar .btn {
-                        display: inline-flex;
-                        align-items: center;
-                        justify-content: center;
-                        gap: 5px;
-                        height: 34px;
-                        min-height: 34px;
-                        min-width: 34px;
-                        padding: 0 10px;
-                        border: 1px solid transparent;
-                        border-radius: 5px;
-                        font-size: 12px;
-                        font-weight: 500;
-                        line-height: 1;
-                        letter-spacing: 0;
-                        white-space: nowrap;
-                        cursor: pointer;
-                        touch-action: manipulation;
-                        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-                    }
-                    .preview-toolbar .btn-outline-light {
-                        color: #d6d9dc;
-                        border: 1px solid #45484b;
-                        background: #2b2e31;
-                    }
-                    .preview-toolbar .btn-outline-light:hover,
-                    .preview-toolbar .btn-outline-light:focus-visible {
-                        color: #fff;
-                        border-color: #6c737a;
-                        background: #3b3f43;
-                    }
-                    .preview-toolbar .btn-outline-light.active,
-                    .preview-toolbar .btn-outline-light[aria-pressed="true"] {
-                        color: #202224;
-                        border-color: #fff;
-                        background: #fff;
-                        box-shadow: 0 1px 2px rgba(0,0,0,0.18);
-                    }
-                    .preview-toolbar .btn-primary {
-                        color: #fff;
-                        border-color: #1677ff;
-                        background: #1677ff;
-                    }
-                    .preview-toolbar .btn-primary:hover,
-                    .preview-toolbar .btn-primary:focus-visible { border-color: #0f68df; background: #0f68df; }
-                    .preview-toolbar .toolbar-segment,
-                    .preview-toolbar .zoom-control {
-                        display: inline-flex;
-                        align-items: center;
-                        flex: 0 0 auto;
-                    }
-                    .preview-toolbar .btn-group > .btn {
-                        position: relative;
-                        margin: 0;
-                        border-radius: 0 !important;
-                    }
-                    .preview-toolbar .btn-group > .btn + .btn { margin-left: -1px; }
-                    .preview-toolbar .btn-group > .btn:first-child { border-radius: 5px 0 0 5px !important; }
-                    .preview-toolbar .btn-group > .btn:last-child { border-radius: 0 5px 5px 0 !important; }
-                    .preview-toolbar .btn-group:focus-within { box-shadow: 0 0 0 2px #69b1ff; }
-                    .preview-toolbar .toolbar-segment .btn,
-                    .preview-toolbar .zoom-control .btn { flex: 0 0 auto; }
-                    .preview-toolbar .zoom-control .btn { padding: 0 7px; font-size: 17px; font-weight: 400; }
-                    .preview-toolbar .zoom-control .zoom-value {
-                        min-width: 58px;
-                        padding: 0 5px;
-                        font-size: 12px;
-                        font-variant-numeric: tabular-nums;
-                    }
-                    .preview-toolbar .print-action {
-                        height: 34px;
-                        min-height: 34px;
-                        min-width: 34px;
-                        padding: 0 15px;
-                        border-radius: 5px;
-                        line-height: 1;
-                    }
-                    .preview-toolbar .editor-toggle { font-size: 16px; }
-                    .preview-toolbar button.close {
-                        width: 34px;
-                        height: 34px;
-                        min-width: 34px;
-                        min-height: 34px;
-                        padding: 0;
-                        border: 1px solid #45484b;
-                        background: #2b2e31;
-                        font-size: 16px;
-                        line-height: 1;
-                    }
-                    .preview-toolbar button.close:hover,
-                    .preview-toolbar button.close:focus-visible { border-color: #c9363e; background: #c9363e; color: #fff; }
-                    .toolbar-icon {
-                        display: block;
-                        width: 15px;
-                        height: 15px;
-                        flex: 0 0 auto;
-                        fill: currentColor;
-                    }
-                    .preview-page-count {
-                        display: inline-flex;
-                        align-items: center;
-                        height: 34px;
-                    }
-                    .q-toolbar {
-                        display: flex;
-                        align-items: center;
-                        flex-wrap: wrap;
-                        gap: 3px;
-                        padding: 4px;
-                    }
-                    .q-toolbar .btn {
-                        display: inline-flex;
-                        align-items: center;
-                        justify-content: center;
-                        height: 26px;
-                        min-height: 26px;
-                        min-width: 0;
-                        padding: 0 8px;
-                        border: 0;
-                        border-radius: 3px;
-                        color: #174f8c;
-                        background: rgba(255,255,255,0.96);
-                        font-size: 11px;
-                        font-weight: 600;
-                        line-height: 1;
-                        white-space: nowrap;
-                    }
-                    .q-toolbar .btn:hover,
-                    .q-toolbar .btn:focus-visible { color: #0e3b6a; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.18); }
-                    #paper-container .q-wrapper:focus-within > .q-toolbar,
-                    #source-content .q-wrapper:focus-within > .q-toolbar { opacity: 1 !important; }
-                    .preview-toolbar .btn:focus-visible,
-                    .q-toolbar .btn:focus-visible,
-                    .editor-panel .btn:focus-visible {
-                        position: relative;
-                        z-index: 2;
-                        outline: 2px solid #69b1ff;
-                        outline-offset: 1px;
-                    }
-                    .editor-panel .form-control,
-                    .editor-panel .form-select {
-                        width: 100%;
-                        height: 32px;
-                        min-height: 32px;
-                        padding: 0 8px;
-                        border: 1px solid #d3d7db;
-                        border-radius: 4px;
-                        background-color: #fff;
-                        color: #25292d;
-                        font: inherit;
-                        font-size: 12px;
-                        line-height: 1.2;
-                        outline: none;
-                    }
-                    .editor-panel .form-select { padding-right: 28px; }
-                    .editor-panel .form-control:focus,
-                    .editor-panel .form-select:focus {
-                        border-color: #1677ff;
-                        box-shadow: 0 0 0 2px rgba(22,119,255,0.14);
-                    }
-                    .editor-panel .form-check-input {
-                        width: 15px;
-                        height: 15px;
-                        margin: 0;
-                        accent-color: #1677ff;
-                        flex: 0 0 auto;
-                    }
-                    .editor-panel-header .btn {
-                        display: inline-flex;
-                        align-items: center;
-                        justify-content: center;
-                        width: 28px;
-                        height: 28px;
-                        min-height: 28px;
-                        padding: 0;
-                        border: 0;
-                        border-radius: 4px;
-                        background: transparent;
-                        color: #555b61;
-                        font-size: 20px;
-                        line-height: 1;
-                    }
-                    .editor-panel-header .btn:hover,
-                    .editor-panel-header .btn:focus-visible { background: #eef0f2; color: #1e2328; }
-                    .editor-panel .editor-reset {
-                        display: inline-flex;
-                        align-items: center;
-                        justify-content: center;
-                        width: 100%;
-                        height: 32px;
-                        min-height: 32px;
-                        padding: 0 12px;
-                        border: 1px solid #c8cdd2;
-                        border-radius: 4px;
-                        color: #40454a;
-                        background: #fff;
-                        font-size: 12px;
-                        line-height: 1;
-                    }
-                    .editor-panel .editor-reset:hover,
-                    .editor-panel .editor-reset:focus-visible { border-color: #9ba1a7; background: #f7f8f9; }
-                    .editor-grid > .wide { grid-column: 1 / -1; }
-
-                    #source-content *,
-                    #paper-container * { box-sizing: content-box; }
-                    #paper-container,
-                    #paper-container .paper-shell,
-                    #paper-container .paper,
-                    #paper-container .paper-content { box-sizing: border-box; }
-                    #source-content .q-toolbar *,
-                    #paper-container .q-toolbar *,
-                    .preview-toolbar *,
-                    .editor-panel * { box-sizing: border-box; }
-                    #source-content p,
-                    #paper-container p { margin: 1em 0; }
-                    #source-content h1,
-                    #source-content h2,
-                    #source-content h3,
-                    #source-content h4,
-                    #source-content h5,
-                    #source-content h6,
-                    #paper-container h1,
-                    #paper-container h2,
-                    #paper-container h3,
-                    #paper-container h4,
-                    #paper-container h5,
-                    #paper-container h6 { margin: revert; font-size: revert; font-weight: revert; line-height: revert; }
-                    #source-content ul,
-                    #source-content ol,
-                    #source-content dl,
-                    #paper-container ul,
-                    #paper-container ol,
-                    #paper-container dl { margin: revert; padding: revert; }
-                    #source-content table,
-                    #paper-container table { border-collapse: revert; border-spacing: revert; }
-                    #source-content blockquote,
-                    #source-content figure,
-                    #paper-container blockquote,
-                    #paper-container figure { margin: revert; }
-                    #source-content img,
-                    #source-content svg,
-                    #paper-container img,
-                    #paper-container svg { vertical-align: revert; }
-                    #source-content th,
-                    #source-content td,
-                    #paper-container th,
-                    #paper-container td {
-                        padding: revert;
-                        border-color: revert;
-                        text-align: revert;
-                    }
-                    #source-content a,
-                    #paper-container a { color: revert; text-decoration: revert; }
-                    #source-content pre,
-                    #source-content code,
-                    #source-content kbd,
-                    #source-content samp,
-                    #paper-container pre,
-                    #paper-container code,
-                    #paper-container kbd,
-                    #paper-container samp { font-family: revert; font-size: revert; }
-
-                    @media screen and (max-width: 680px) {
-                        .paper-container.layout-double { grid-template-columns: var(--paper-display-width); }
-                        .preview-toolbar {
-                            justify-content: flex-start;
-                            overflow-x: auto;
-                            scrollbar-width: none;
-                        }
-                        .preview-toolbar::-webkit-scrollbar { display: none; }
-                        .preview-toolbar > .toolbar-section { flex: 0 0 auto !important; }
-                        .preview-page-count { display: none; }
-                        .preview-toolbar .btn { padding-left: 8px; padding-right: 8px; }
-                        .preview-toolbar .print-action { width: 34px; padding: 0; }
-                    }
-                    @media screen and (max-width: 480px) {
-                        .layout-label, .print-action-label { display: none; }
-                        .preview-toolbar .toolbar-segment .btn { width: 36px; padding: 0; }
-                    }
-                    @media screen and (max-width: 360px) {
-                        .preview-toolbar { gap: 5px; padding-left: 6px; padding-right: 6px; }
-                        .preview-toolbar .toolbar-section { gap: 4px; }
-                        .preview-toolbar .zoom-control [data-zoom="out"],
-                        .preview-toolbar .zoom-control [data-zoom="in"] { display: none; }
-                        .preview-toolbar .zoom-control .zoom-value { min-width: 50px; }
-                    }
-                    @media (hover: none), (pointer: coarse) {
-                        .q-toolbar { opacity: 1; }
-                    }
-
-                    /* ===== 5.8: Word 式工作区、可调宽侧栏与顶层题目工具条 ===== */
-                    :root {
-                        --toolbar-height: 56px;
-                        --editor-panel-width: ${editorPanelWidth}px;
-                        --page-gap: ${pageGap}px;
-                        --paragraph-spacing: ${paragraphSpacing}px;
-                        --number-gap: ${numberGap}em;
-                        --answer-row-height: ${answerRowHeight}em;
-                        --content-align: ${contentAlign};
-                    }
-                    html, body {
-                        width: 100%;
-                        height: 100%;
-                        margin: 0;
-                        overflow: hidden;
-                        background: #45484b;
-                    }
-                    body {
-                        min-height: 0;
-                        padding: 0;
-                        color: #202124;
-                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-                    }
-                    .preview-toolbar {
-                        z-index: 2000;
-                        height: var(--toolbar-height);
-                    }
-                    #source-content { display: none !important; }
-                    .preview-workspace {
-                        position: fixed;
-                        top: var(--toolbar-height);
-                        right: 0;
-                        bottom: 0;
-                        left: 0;
-                        display: grid;
-                        grid-template-columns: minmax(0, 1fr) 0;
-                        min-width: 0;
-                        min-height: 0;
-                        overflow: hidden;
-                        background: #45484b;
-                    }
-                    body.question-tools-open .preview-workspace { top: 112px; }
-                    body.editor-open .preview-workspace {
-                        grid-template-columns: minmax(0, 1fr) var(--editor-panel-width);
-                    }
-                    .page-viewport {
-                        position: relative;
-                        min-width: 0;
-                        min-height: 0;
-                        overflow: auto;
-                        overscroll-behavior: contain;
-                        scrollbar-gutter: stable;
-                        background: #45484b;
-                    }
-                    .page-viewport:focus-visible { outline: 2px solid #69b1ff; outline-offset: -2px; }
-                    .preview-workspace .paper-container,
-                    body.editor-open .preview-workspace .paper-container {
-                        display: grid;
-                        min-height: 100%;
-                        align-items: start;
-                        justify-content: safe center;
-                        gap: var(--page-gap);
-                        padding: 20px 24px 40px !important;
-                        overflow: visible;
-                        box-sizing: border-box;
-                    }
-                    .paper-container.layout-single { grid-template-columns: var(--paper-display-width); }
-                    .paper-container.layout-double { grid-template-columns: repeat(2, var(--paper-display-width)); }
-                    .paper-shell {
-                        width: var(--paper-display-width);
-                        height: var(--paper-display-height);
-                        position: relative;
-                        overflow: visible;
-                    }
-                    .paper {
-                        width: 210mm;
-                        height: 297mm;
-                        min-height: 297mm;
-                        margin: 0;
-                        overflow: hidden;
-                        transform: scale(var(--preview-scale));
-                        transform-origin: top left;
-                        background: #fff;
-                        box-shadow: 0 3px 12px rgba(0,0,0,0.42);
-                    }
-                    .paper-content {
-                        overflow: hidden;
-                        text-align: var(--content-align);
-                    }
-                    .q-wrapper {
-                        position: relative;
-                        padding-top: 3px !important;
-                        margin-bottom: var(--question-spacing) !important;
-                        outline: 0 solid transparent;
-                        outline-offset: 2px;
-                    }
-                    .q-wrapper.is-selected {
-                        outline: 0;
-                        box-shadow: inset 2px 0 0 rgba(22,119,255,0.78);
-                    }
-                    .q-wrapper:focus-visible {
-                        outline: 0;
-                        box-shadow: inset 3px 0 0 #1677ff;
-                    }
-                    .zujuanjs-question-layout { column-gap: var(--number-gap); }
-                    .zujuanjs-question-body,
-                    .zujuanjs-answer-item { text-align: var(--content-align); }
-                    #source-content .zujuanjs-question-body p,
-                    #source-content .zujuanjs-answer-item p,
-                    #paper-container .zujuanjs-question-body p,
-                    #paper-container .zujuanjs-answer-item p {
-                        margin-top: 0;
-                        margin-bottom: var(--paragraph-spacing);
-                    }
-                    #source-content .zujuanjs-question-body p:last-child,
-                    #source-content .zujuanjs-answer-item p:last-child,
-                    #paper-container .zujuanjs-question-body p:last-child,
-                    #paper-container .zujuanjs-answer-item p:last-child { margin-bottom: 0; }
-                    .answer-blank {
-                        display: block;
-                        width: 100%;
-                        height: var(--answer-row-height);
-                        margin: 0;
-                        padding: 0;
-                        border: 0 !important;
-                        outline: 0;
-                        background: transparent !important;
-                        box-shadow: none !important;
-                        break-inside: avoid;
-                        page-break-inside: avoid;
-                    }
-                    .answer-blank::before,
-                    .answer-blank::after { display: none !important; content: none !important; }
-                    .q-toolbar { display: none !important; }
-
-                    .editor-panel {
-                        position: relative !important;
-                        inset: auto !important;
-                        z-index: 1500;
-                        display: flex;
-                        width: 100% !important;
-                        min-width: 0;
-                        height: 100%;
-                        flex-direction: column;
-                        overflow: hidden;
-                        border: 0;
-                        border-left: 1px solid #d8dadd;
-                        background: #fff;
-                        box-shadow: -4px 0 16px rgba(0,0,0,0.14);
-                        box-sizing: border-box;
-                        opacity: 0;
-                        visibility: hidden;
-                        transform: none !important;
-                        transition: opacity 0.12s ease;
-                    }
-                    body.editor-open .editor-panel {
-                        opacity: 1;
-                        visibility: visible;
-                        transform: none !important;
-                    }
-                    .editor-resize-handle {
-                        position: absolute;
-                        top: 0;
-                        bottom: 0;
-                        left: -5px;
-                        z-index: 5;
-                        width: 10px;
-                        border: 0;
-                        background: transparent;
-                        cursor: col-resize;
-                        touch-action: none;
-                    }
-                    .editor-resize-handle::after {
-                        position: absolute;
-                        top: 0;
-                        bottom: 0;
-                        left: 4px;
-                        width: 2px;
-                        background: transparent;
-                        content: "";
-                        transition: background-color 0.15s ease;
-                    }
-                    .editor-resize-handle:hover::after,
-                    .editor-resize-handle:focus-visible::after,
-                    body.editor-resizing .editor-resize-handle::after { background: #1677ff; }
-                    body.editor-resizing,
-                    body.editor-resizing * { cursor: col-resize !important; user-select: none !important; }
-                    .editor-panel-header {
-                        position: relative;
-                        flex: 0 0 48px;
-                        height: 48px;
-                        padding: 0 12px 0 16px;
-                    }
-                    .editor-panel-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
-                    .editor-panel-title small { color: #858b91; font-size: 10px; font-weight: 500; }
-                    .editor-tablist {
-                        display: grid;
-                        grid-template-columns: 1fr 1fr;
-                        flex: 0 0 40px;
-                        gap: 4px;
-                        padding: 5px 12px;
-                        border-bottom: 1px solid #e5e7ea;
-                        background: #f8f9fa;
-                        box-sizing: border-box;
-                    }
-                    .editor-tablist .btn {
-                        display: inline-flex;
-                        height: 30px;
-                        min-height: 30px;
-                        align-items: center;
-                        justify-content: center;
-                        padding: 0 10px;
-                        border: 1px solid transparent;
-                        border-radius: 4px;
-                        color: #555b61;
-                        background: transparent;
-                        font-size: 12px;
-                        line-height: 1;
-                    }
-                    .editor-tablist .btn.active {
-                        border-color: #cfd4da;
-                        color: #202124;
-                        background: #fff;
-                        box-shadow: 0 1px 2px rgba(0,0,0,0.06);
-                    }
-                    .editor-panel-body {
-                        min-height: 0;
-                        flex: 1 1 auto;
-                        overflow-y: auto;
-                        overscroll-behavior: contain;
-                    }
-                    .editor-pane[hidden] { display: none !important; }
-                    .editor-section { padding: 14px 16px; }
-                    .editor-section-title { margin-bottom: 10px; }
-                    .editor-grid { gap: 10px; }
-                    .editor-grid.three-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-                    .editor-panel .form-control,
-                    .editor-panel .form-select { height: 32px; min-height: 32px; }
-                    .editor-field-unit { position: relative; }
-                    .editor-field-unit .form-control { padding-right: 30px; }
-                    .editor-field-unit > span {
-                        position: absolute;
-                        right: 8px;
-                        bottom: 8px;
-                        color: #8a9096;
-                        font-size: 10px;
-                        line-height: 1;
-                        pointer-events: none;
-                    }
-                    .editor-panel-footer {
-                        flex: 0 0 auto;
-                        padding: 10px 16px 12px;
-                        border-top: 1px solid #e5e7ea;
-                        background: #fff;
-                    }
-
-                    /* ===== 5.9: 统一栅格、常用预设与自动保存状态 ===== */
-                    .editor-panel {
-                        border-left-color: #d6d9dd;
-                        background: #f5f6f7;
-                        box-shadow: -8px 0 24px rgba(0,0,0,0.13);
-                    }
-                    .editor-panel-header {
-                        flex-basis: 52px;
-                        height: 52px;
-                        padding: 0 14px 0 16px;
-                        border-bottom: 1px solid #dfe2e5;
-                        background: #fff;
-                    }
-                    .editor-panel-title { gap: 7px; }
-                    .editor-panel-title > span { color: #202428; font-size: 14px; font-weight: 650; }
-                    .editor-save-status {
-                        display: inline-flex;
-                        align-items: center;
-                        height: 20px;
-                        padding: 0 6px;
-                        border: 1px solid #dce7de;
-                        border-radius: 3px;
-                        color: #397447;
-                        background: #f4faf4;
-                        font-size: 10px;
-                        font-weight: 500;
-                        line-height: 1;
-                        white-space: nowrap;
-                    }
-                    .editor-tablist {
-                        flex-basis: 44px;
-                        height: 44px;
-                        gap: 5px;
-                        padding: 6px 12px;
-                        border-bottom-color: #dfe2e5;
-                        background: #f5f6f7;
-                    }
-                    .editor-tablist .btn {
-                        height: 32px;
-                        min-height: 32px;
-                        border-radius: 4px;
-                        font-weight: 550;
-                    }
-                    .editor-panel-body { background: #fff; }
-                    .editor-section {
-                        padding: 16px;
-                        border-bottom: 1px solid #e7e9eb;
-                        background: #fff;
-                    }
-                    .editor-section-title {
-                        display: flex;
-                        align-items: center;
-                        min-height: 16px;
-                        margin: 0 0 12px;
-                        color: #30353a;
-                        font-size: 12px;
-                        font-weight: 650;
-                    }
-                    .editor-section-note {
-                        margin: -6px 0 12px;
-                        color: #80868d;
-                        font-size: 11px;
-                        line-height: 1.45;
-                    }
-                    .editor-grid {
-                        grid-auto-rows: min-content;
-                        gap: 12px 10px;
-                    }
-                    .editor-field {
-                        grid-template-rows: 15px 32px;
-                        align-content: start;
-                        gap: 5px;
-                        color: #686f76;
-                        font-size: 11px;
-                        line-height: 15px;
-                    }
-                    .editor-margin-grid {
-                        grid-template-columns: repeat(4, minmax(0, 1fr));
-                        gap: 8px;
-                    }
-                    .editor-margin-grid .editor-field {
-                        grid-template-rows: 15px 32px;
-                        gap: 5px;
-                        color: #686f76;
-                        font-size: 11px;
-                        line-height: 15px;
-                        text-align: center;
-                    }
-                    .editor-margin-grid .form-control { min-width: 0; padding: 0 3px; text-align: center; }
-                    .editor-panel .form-control,
-                    .editor-panel .form-select {
-                        height: 32px;
-                        min-height: 32px;
-                        border-color: #d1d5d9;
-                        border-radius: 4px;
-                        color: #252a2f;
-                        background-color: #fff;
-                    }
-                    .editor-panel .form-control:hover,
-                    .editor-panel .form-select:hover { border-color: #aeb5bb; }
-                    .editor-check {
-                        min-height: 32px;
-                        margin-top: 20px;
-                        padding: 0 9px;
-                        border: 1px solid #d1d5d9;
-                        border-radius: 4px;
-                        background: #fff;
-                    }
-                    .editor-check.wide { margin-top: 0; }
-                    .editor-check:has(.form-check-input:checked) { border-color: #91caff; background: #f0f7ff; }
-                    .editor-presets {
-                        display: grid;
-                        grid-template-columns: repeat(2, minmax(0, 1fr));
-                        gap: 8px;
-                    }
-                    .editor-preset {
-                        display: grid;
-                        grid-template-columns: minmax(0, 1fr);
-                        grid-template-rows: 18px 15px;
-                        min-width: 0;
-                        min-height: 52px;
-                        padding: 8px 9px;
-                        border: 1px solid #d4d8dc;
-                        border-radius: 4px;
-                        color: #343a40;
-                        background: #fff;
-                        text-align: left;
-                        cursor: pointer;
-                    }
-                    .editor-preset:hover,
-                    .editor-preset:focus-visible { border-color: #69aaf5; background: #f4f9ff; outline: 0; }
-                    .editor-preset.is-active {
-                        border-color: #1677ff;
-                        color: #0f5ebc;
-                        background: #eef6ff;
-                        box-shadow: inset 3px 0 0 #1677ff;
-                    }
-                    .editor-preset strong,
-                    .editor-preset small {
-                        display: block;
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                        white-space: nowrap;
-                    }
-                    .editor-preset strong { font-size: 12px; font-weight: 600; line-height: 18px; }
-                    .editor-preset small { color: #7a828a; font-size: 10px; line-height: 15px; }
-                    .editor-preset.is-active small { color: #4b7fbd; }
-                    .editor-panel-footer {
-                        padding: 12px 16px;
-                        border-top-color: #dfe2e5;
-                        background: #f5f6f7;
-                    }
-                    .editor-panel .editor-reset {
-                        height: 34px;
-                        min-height: 34px;
-                        border-color: #bfc5cb;
-                        border-radius: 4px;
-                        color: #30363c;
-                        background: #fff;
-                        font-weight: 550;
-                    }
-                    @media screen and (max-width: 680px) {
-                        .editor-panel-header { flex-basis: 50px; height: 50px; }
-                        .editor-section { padding: 14px 16px; }
-                    }
-
-                    /* ===== 6.0: 连续工作台层次、公式字号比例与中英微间距 ===== */
-                    :root {
-                        --ui-workspace: #e7edeb;
-                        --ui-toolbar: #183332;
-                        --ui-toolbar-raised: #244442;
-                        --ui-panel: #fbfcfb;
-                        --ui-panel-subtle: #f2f6f4;
-                        --ui-border: #d8e2de;
-                        --ui-text: #24312f;
-                        --ui-muted: #6c7a76;
-                        --ui-accent: #08756d;
-                        --ui-accent-soft: #e2f3ee;
-                        --ui-primary: #2f67d8;
-                    }
-                    html, body,
-                    .preview-workspace,
-                    .page-viewport { background: var(--ui-workspace); }
-                    .preview-toolbar {
-                        border-bottom: 1px solid rgba(255,255,255,0.12);
-                        background: var(--ui-toolbar);
-                        box-shadow: 0 2px 12px rgba(17,41,39,0.20);
-                    }
-                    .preview-toolbar .btn-group {
-                        border-color: rgba(229,245,241,0.22);
-                        background: var(--ui-toolbar-raised);
-                    }
-                    .preview-toolbar .btn-outline-light {
-                        border-color: rgba(229,245,241,0.15);
-                        color: #d9e8e4;
-                        background: var(--ui-toolbar-raised);
-                    }
-                    .preview-toolbar .btn-outline-light:hover,
-                    .preview-toolbar .btn-outline-light:focus-visible {
-                        border-color: rgba(229,245,241,0.42);
-                        color: #fff;
-                        background: #315552;
-                    }
-                    .preview-toolbar .btn-outline-light.active,
-                    .preview-toolbar .btn-outline-light[aria-pressed="true"] {
-                        border-color: #cce9e2;
-                        color: #075e58;
-                        background: #e4f4ef;
-                        box-shadow: none;
-                    }
-                    .preview-toolbar .btn-primary {
-                        border-color: var(--ui-primary);
-                        background: var(--ui-primary);
-                    }
-                    .preview-toolbar .btn-primary:hover,
-                    .preview-toolbar .btn-primary:focus-visible { border-color: #2558c0; background: #2558c0; }
-                    .preview-page-count { color: #b8cbc5; }
-                    .paper { box-shadow: 0 10px 26px rgba(25,48,44,0.19), 0 1px 3px rgba(25,48,44,0.14); }
-                    .paper-content { color: #1c2423; }
-                    .zh-latin-gap {
-                        display: inline-block;
-                        width: 0.16em;
-                        min-width: 0.16em;
-                        vertical-align: baseline;
-                    }
-                    #source-content .zujuanjs-formula-svg,
-                    #paper-container .zujuanjs-formula-svg {
-                        display: inline-block;
-                        max-width: 100%;
-                        vertical-align: -0.16em;
-                        object-fit: contain;
-                    }
-                    .editor-panel {
-                        border-left-color: var(--ui-border);
-                        background: var(--ui-panel);
-                        box-shadow: -10px 0 28px rgba(26,50,46,0.12);
-                    }
-                    .editor-panel-header,
-                    .editor-panel-body,
-                    .editor-section { background: var(--ui-panel); }
-                    .editor-panel-header,
-                    .editor-tablist,
-                    .editor-panel-footer { border-color: var(--ui-border); }
-                    .editor-panel-title > span,
-                    .editor-section-title { color: var(--ui-text); }
-                    .editor-tablist,
-                    .editor-panel-footer { background: var(--ui-panel-subtle); }
-                    .editor-tablist .btn { color: var(--ui-muted); }
-                    .editor-tablist .btn.active {
-                        border-color: #c7ddd6;
-                        color: #086b64;
-                        background: #fff;
-                        box-shadow: 0 1px 2px rgba(24,51,48,0.06);
-                    }
-                    .editor-section { border-bottom-color: #e4ebe8; }
-                    .editor-section-note,
-                    .editor-field { color: var(--ui-muted); }
-                    .editor-panel .form-control,
-                    .editor-panel .form-select,
-                    .editor-check,
-                    .editor-preset,
-                    .editor-panel .editor-reset {
-                        border-color: #d4dfdb;
-                        color: var(--ui-text);
-                        background: #fff;
-                    }
-                    .editor-panel .form-control:hover,
-                    .editor-panel .form-select:hover,
-                    .editor-check:hover,
-                    .editor-preset:hover { border-color: #a9c6bd; }
-                    .editor-panel .form-control:focus,
-                    .editor-panel .form-select:focus {
-                        border-color: var(--ui-accent);
-                        box-shadow: 0 0 0 2px rgba(8,117,109,0.14);
-                    }
-                    .editor-check:has(.form-check-input:checked) {
-                        border-color: #8ccdc0;
-                        background: var(--ui-accent-soft);
-                    }
-                    .editor-preset:hover,
-                    .editor-preset:focus-visible { border-color: #77b9ad; background: #f3faf7; }
-                    .editor-preset.is-active {
-                        border-color: var(--ui-accent);
-                        color: #075e58;
-                        background: var(--ui-accent-soft);
-                        box-shadow: inset 3px 0 0 var(--ui-accent);
-                    }
-                    .editor-preset.is-active small { color: #3f7f74; }
-                    .editor-save-status {
-                        border-color: #c8e3da;
-                        color: #176857;
-                        background: #ecf8f3;
-                    }
-                    .editor-panel .editor-reset:hover,
-                    .editor-panel .editor-reset:focus-visible { border-color: #93bbb0; background: #f4faf7; }
-                    .question-float-toolbar {
-                        border-color: #c9dbd5;
-                        background: #fdfefd;
-                        box-shadow: 0 10px 24px rgba(25,51,47,0.20);
-                    }
-                    .question-toolbar-label { color: var(--ui-text); }
-                    .question-float-toolbar .btn[aria-pressed="true"] {
-                        border-color: #75b9aa;
-                        color: #075e58;
-                        background: var(--ui-accent-soft);
-                    }
-                    .question-line-count {
-                        border-color: #d4dfdb;
-                        color: #53615d;
-                        background: #f2f6f4;
-                    }
-
-                    .question-float-toolbar {
-                        position: fixed;
-                        top: calc(var(--toolbar-height) + 8px);
-                        left: 8px;
-                        z-index: 2147483000;
-                        display: flex;
-                        max-width: calc(100vw - 16px);
-                        min-height: 40px;
-                        align-items: center;
-                        gap: 6px;
-                        padding: 4px 6px;
-                        overflow-x: auto;
-                        border: 1px solid #cfd4da;
-                        border-radius: 6px;
-                        background: #fff;
-                        box-shadow: 0 6px 20px rgba(0,0,0,0.22);
-                        opacity: 0;
-                        visibility: hidden;
-                        pointer-events: none;
-                        scrollbar-width: none;
-                        transition: opacity 0.12s ease;
-                    }
-                    .question-float-toolbar::-webkit-scrollbar { display: none; }
-                    .question-float-toolbar.is-visible {
-                        opacity: 1;
-                        visibility: visible;
-                        pointer-events: auto;
-                    }
-                    .question-toolbar-label {
-                        max-width: 94px;
-                        overflow: hidden;
-                        color: #34383d;
-                        font-size: 12px;
-                        font-weight: 650;
-                        text-overflow: ellipsis;
-                        white-space: nowrap;
-                    }
-                    .question-float-toolbar .btn-group { flex: 0 0 auto; }
-                    .question-float-toolbar .btn {
-                        display: inline-flex;
-                        height: 32px;
-                        min-height: 32px;
-                        align-items: center;
-                        justify-content: center;
-                        padding: 0 9px;
-                        border-radius: 4px;
-                        font-size: 11px;
-                        font-weight: 600;
-                        line-height: 1;
-                        letter-spacing: 0;
-                        white-space: nowrap;
-                    }
-                    .question-float-toolbar .btn[aria-pressed="true"] {
-                        border-color: #1677ff;
-                        color: #0f5fc4;
-                        background: #eaf3ff;
-                    }
-                    .question-float-toolbar .btn:focus-visible { outline: 2px solid #1677ff; outline-offset: 1px; }
-                    .question-float-toolbar .btn-outline-danger > span[aria-hidden="true"] { display: none; }
-                    .question-toolbar-short-label { display: none; }
-                    .question-line-count {
-                        display: inline-flex;
-                        width: 52px;
-                        height: 32px;
-                        align-items: center;
-                        justify-content: center;
-                        border-top: 1px solid #dee2e6;
-                        border-bottom: 1px solid #dee2e6;
-                        color: #4f555b;
-                        background: #f8f9fa;
-                        font-size: 11px;
-                        font-variant-numeric: tabular-nums;
-                        white-space: nowrap;
-                    }
-
-                    @media screen and (max-width: 680px) {
-                        .preview-workspace,
-                        body.editor-open .preview-workspace { display: block; }
-                        .page-viewport { position: absolute; inset: 0; }
-                        .preview-workspace .paper-container,
-                        body.editor-open .preview-workspace .paper-container {
-                            gap: 12px;
-                            padding: 12px 12px 32px !important;
-                        }
-                        .paper-container.layout-double { grid-template-columns: var(--paper-display-width); }
-                        .editor-panel {
-                            position: fixed !important;
-                            top: auto !important;
-                            right: 0 !important;
-                            bottom: 0 !important;
-                            left: 0 !important;
-                            width: 100% !important;
-                            height: min(72dvh, 620px);
-                            max-height: none;
-                            border-top: 1px solid #d8dadd;
-                            border-left: 0;
-                            opacity: 1;
-                            visibility: visible;
-                            transform: translateY(105%) !important;
-                            transition: transform 0.18s ease !important;
-                        }
-                        body.editor-open .editor-panel { transform: translateY(0) !important; }
-                        body:not(.editor-open) .editor-panel { visibility: hidden; }
-                        .editor-resize-handle { display: none; }
-                        body.editor-open .preview-workspace .paper-container {
-                            padding-right: 12px !important;
-                            padding-bottom: calc(min(72dvh, 620px) + 24px) !important;
-                        }
-                        .question-float-toolbar {
-                            top: calc(var(--toolbar-height) + 8px) !important;
-                            right: 8px;
-                            left: 8px !important;
-                            max-width: none;
-                            min-height: 52px;
-                            padding: 4px;
-                            gap: 4px;
-                        }
-                        .question-float-toolbar .btn { height: 44px; min-height: 44px; padding: 0 10px; }
-                        .question-line-count { height: 44px; }
-                        .question-toolbar-label { display: none; }
-                        body.editor-open .question-float-toolbar { display: none !important; }
-                        body.question-tools-open .preview-workspace { top: 132px; }
-                    }
-                    @media screen and (max-width: 390px) {
-                        .question-float-toolbar .btn { width: 40px; min-width: 40px; padding: 0; }
-                        .question-line-count { width: 42px; }
-                        .question-toolbar-wide-label { display: none; }
-                        .question-toolbar-short-label { display: inline; }
-                        .question-float-toolbar .btn-outline-danger > span[aria-hidden="true"] { display: inline; }
-                    }
-                    @media screen and (max-width: 340px) {
-                        .question-float-toolbar [data-question-action="add-lines"] { display: none; }
-                    }
-                    @media print {
-                        html, body {
-                            width: 210mm !important;
-                            height: auto !important;
-                            overflow: visible !important;
-                            background: #fff !important;
-                        }
-                        .preview-toolbar,
-                        .editor-panel,
-                        .question-float-toolbar { display: none !important; }
-                        .preview-workspace {
-                            position: static !important;
-                            display: block !important;
-                            overflow: visible !important;
-                            background: #fff !important;
-                        }
-                        .page-viewport { position: static !important; overflow: visible !important; }
-                        .preview-workspace .paper-container,
-                        body.editor-open .preview-workspace .paper-container {
-                            display: block !important;
-                            min-height: 0 !important;
-                            padding: 0 !important;
-                            overflow: visible !important;
-                        }
-                        .paper-shell {
-                            width: 210mm !important;
-                            height: 297mm !important;
-                            margin: 0 !important;
-                            break-after: page;
-                            page-break-after: always;
-                        }
-                        .paper-shell:last-child { break-after: auto; page-break-after: auto; }
-                        .paper { transform: none !important; box-shadow: none !important; }
-                        .q-wrapper { outline: 0 !important; }
-                    }
-                </style>
-            </head>
-            <body>
-                <div class="preview-toolbar" role="toolbar" aria-label="预览工具栏">
-                    <div class="toolbar-section">
-                        <div class="toolbar-segment btn-group btn-group-sm" role="group" aria-label="预览排布">
-                            <button type="button" class="btn btn-outline-light" data-layout="single" title="单页预览" aria-label="单页预览"><svg class="toolbar-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5A1.5 1.5 0 0 1 4.5 0h7A1.5 1.5 0 0 1 13 1.5v13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 14.5v-13ZM4.5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h7a.5.5 0 0 0 .5-.5v-13a.5.5 0 0 0-.5-.5h-7Z"/></svg><span class="layout-label">单页</span></button>
-                            <button type="button" class="btn btn-outline-light" data-layout="double" title="双页并排" aria-label="双页并排"><svg class="toolbar-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h4A1.5 1.5 0 0 1 8 2.5v11A1.5 1.5 0 0 1 6.5 15h-4A1.5 1.5 0 0 1 1 13.5v-11ZM2.5 2a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-11a.5.5 0 0 0-.5-.5h-4ZM8 2.5A1.5 1.5 0 0 1 9.5 1h4A1.5 1.5 0 0 1 15 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 8 13.5v-11ZM9.5 2a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-11a.5.5 0 0 0-.5-.5h-4Z"/></svg><span class="layout-label">双页</span></button>
-                        </div>
-                        <span class="preview-page-count" id="preview-page-count" aria-live="polite" aria-atomic="true">排版中…</span>
-                    </div>
-                    <div class="toolbar-section">
-                        <div class="zoom-control btn-group btn-group-sm" role="group" aria-label="预览缩放">
-                            <button type="button" class="btn btn-outline-light" data-zoom="out" title="缩小" aria-label="缩小">−</button>
-                            <button type="button" class="btn btn-outline-light zoom-value" id="zoom-value" data-zoom="auto" title="自动适应">自动</button>
-                            <button type="button" class="btn btn-outline-light" data-zoom="in" title="放大" aria-label="放大">+</button>
-                        </div>
-                    </div>
-                    <div class="toolbar-section">
-                        <button type="button" class="btn btn-outline-light btn-sm editor-toggle" id="editor-toggle" title="排版工具" aria-label="排版工具" aria-controls="editor-panel" aria-expanded="false"><svg class="toolbar-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.47 1.47 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.47 1.47 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.47 1.47 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.47 1.47 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.47 1.47 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.47 1.47 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.47 1.47 0 0 1-2.105-.872l-.1-.34ZM8 10.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z"/></svg></button>
-                        <button type="button" class="btn btn-primary btn-sm print-action" onclick="window.print()" title="打印"><svg class="toolbar-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1a2 2 0 0 0-2 2v2h2V3h6v2h2V3a2 2 0 0 0-2-2H5Zm-1 9h8v5H4v-5Zm1 1v3h6v-3H5ZM2 5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1V9h10v4h1a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H2Zm11 2.25a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Z"/></svg><span class="print-action-label">打印</span></button>
-                        <button type="button" class="btn btn-outline-light btn-sm close" title="关闭预览" aria-label="关闭预览" onclick="window.parent.postMessage({type: 'closeZujuanPreview'}, '*')"><svg class="toolbar-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.146 4.146a.5.5 0 0 1 .708 0L8 7.293l3.146-3.147a.5.5 0 0 1 .708.708L8.707 8l3.147 3.146a.5.5 0 0 1-.708.708L8 8.707l-3.146 3.147a.5.5 0 0 1-.708-.708L7.293 8 4.146 4.854a.5.5 0 0 1 0-.708Z"/></svg></button>
-                    </div>
-                </div>
-                <div id="source-content" style="font-family: ${font}; font-size: ${size}; line-height: ${lineHeight};">${contentHtml}</div>
-                <div class="preview-workspace" id="preview-workspace">
-                    <main class="page-viewport" id="page-viewport" tabindex="0" aria-label="试卷页面预览">
-                        <div class="paper-container" id="paper-container" data-render-version="0"></div>
-                    </main>
-                    <aside class="editor-panel" id="editor-panel" aria-label="排版工具" aria-hidden="true">
-                        <div class="editor-resize-handle" id="editor-resize-handle" role="separator" tabindex="0" aria-label="调整排版工具宽度" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="520" aria-valuenow="${Math.round(editorPanelWidth)}"></div>
-                        <div class="editor-panel-header">
-                            <div class="editor-panel-title"><span>排版工具</span><small class="editor-save-status" id="editor-save-status" aria-live="polite">已自动保存</small></div>
-                            <button type="button" class="btn btn-light btn-sm" id="editor-close" title="收起" aria-label="收起排版工具">×</button>
-                        </div>
-                        <div class="editor-tablist" role="tablist" aria-label="排版类别">
-                            <button type="button" class="btn" id="editor-tab-document" role="tab" data-editor-tab="document" aria-controls="editor-pane-document">文档</button>
-                            <button type="button" class="btn" id="editor-tab-page" role="tab" data-editor-tab="page" aria-controls="editor-pane-page">页面</button>
-                        </div>
-                        <div class="editor-panel-body">
-                            <div class="editor-pane" id="editor-pane-document" role="tabpanel" aria-labelledby="editor-tab-document">
-                                <section class="editor-section">
-                                    <div class="editor-section-title">内容</div>
-                                    <div class="editor-grid">
-                                        <label class="editor-field wide">打印内容
-                                            <select class="form-select form-select-sm" id="setting-mode"><option value="q">仅试题</option><option value="qa">试题与答案</option><option value="qe">答案附末尾</option><option value="a">仅答案</option></select>
-                                        </label>
-                                        <label class="editor-field wide">试卷标题<input class="form-control form-control-sm" id="setting-title" type="text"></label>
-                                        <label class="editor-field">标题字号<select class="form-select form-select-sm" id="setting-title-size"><option value="20px">20px</option><option value="24px">24px</option><option value="28px">28px</option><option value="32px">32px</option></select></label>
-                                        <label class="editor-field editor-field-unit">题间距<input class="form-control form-control-sm" id="setting-spacing" type="number" min="0" max="32" step="1"><span>px</span></label>
-                                    </div>
-                                </section>
-                                <section class="editor-section">
-                                    <div class="editor-section-title">正文</div>
-                                    <div class="editor-grid">
-                                        <label class="editor-field wide">字体<select class="form-select form-select-sm" id="setting-font"><option value='"Times New Roman", SimSun, "Songti SC", serif'>宋体 + 新罗马</option><option value='SimSun, "Songti SC", serif'>宋体</option><option value='"Microsoft YaHei", "PingFang SC", sans-serif'>微软雅黑</option><option value='SimHei, "PingFang SC", sans-serif'>黑体</option><option value='KaiTi, "Songti SC", serif'>楷体</option></select></label>
-                                        <label class="editor-field">字号<select class="form-select form-select-sm" id="setting-size"><option value="14px">14px</option><option value="16px">16px</option><option value="18px">18px</option><option value="20px">20px</option><option value="22px">22px</option></select></label>
-                                        <label class="editor-field">行距<select class="form-select form-select-sm" id="setting-line-height"><option value="1.2">1.2</option><option value="1.35">1.35</option><option value="1.5">1.5</option><option value="1.75">1.75</option><option value="2">2.0</option></select></label>
-                                        <label class="editor-field editor-field-unit">段间距<input class="form-control form-control-sm" id="setting-paragraph-spacing" type="number" min="0" max="24" step="1"><span>px</span></label>
-                                        <label class="editor-field">对齐<select class="form-select form-select-sm" id="setting-align"><option value="left">左对齐</option><option value="justify">两端对齐</option></select></label>
-                                        <label class="editor-field editor-field-unit wide">题号间距<input class="form-control form-control-sm" id="setting-number-gap" type="number" min="0.2" max="2" step="0.05"><span>em</span></label>
-                                    </div>
-                                </section>
-                            </div>
-                            <div class="editor-pane" id="editor-pane-page" role="tabpanel" aria-labelledby="editor-tab-page" hidden>
-                                <section class="editor-section">
-                                    <div class="editor-section-title">常用版式</div>
-                                    <div class="editor-section-note" id="layout-preset-note">选择预设后仍可继续微调，所有改动会自动记住。</div>
-                                    <div class="editor-presets" role="group" aria-label="常用版式预设">
-                                        <button type="button" class="editor-preset" data-layout-preset="exam"><strong>考试标准</strong><small>题目排版默认</small></button>
-                                        <button type="button" class="editor-preset" data-layout-preset="word-normal"><strong>Word 普通</strong><small>上下左右 25.4 mm</small></button>
-                                        <button type="button" class="editor-preset" data-layout-preset="word-narrow"><strong>Word 窄</strong><small>上下左右 12.7 mm</small></button>
-                                        <button type="button" class="editor-preset" data-layout-preset="word-moderate"><strong>Word 适中</strong><small>上下 25.4，左右 19.1 mm</small></button>
-                                        <button type="button" class="editor-preset" data-layout-preset="compact"><strong>紧凑省纸</strong><small>更少留白与间距</small></button>
-                                        <button type="button" class="editor-preset" data-layout-preset="word-wide"><strong>Word 宽</strong><small>上下 25.4，左右 50.8 mm</small></button>
-                                    </div>
-                                </section>
-                                <section class="editor-section">
-                                    <div class="editor-section-title">页边距</div>
-                                    <div class="editor-margin-grid">
-                                        <label class="editor-field">上 mm<input class="form-control form-control-sm" id="setting-margin-top" type="number" min="8" max="55" step="0.1"></label>
-                                        <label class="editor-field">右 mm<input class="form-control form-control-sm" id="setting-margin-right" type="number" min="8" max="55" step="0.1"></label>
-                                        <label class="editor-field">下 mm<input class="form-control form-control-sm" id="setting-margin-bottom" type="number" min="8" max="55" step="0.1"></label>
-                                        <label class="editor-field">左 mm<input class="form-control form-control-sm" id="setting-margin-left" type="number" min="8" max="55" step="0.1"></label>
-                                    </div>
-                                </section>
-                                <section class="editor-section">
-                                    <div class="editor-section-title">页面显示</div>
-                                    <div class="editor-grid">
-                                        <label class="editor-field editor-field-unit">答题行高<input class="form-control form-control-sm" id="setting-answer-row-height" type="number" min="1" max="6" step="0.1"><span>em</span></label>
-                                        <label class="editor-field editor-field-unit">页面间距<input class="form-control form-control-sm" id="setting-page-gap" type="number" min="8" max="48" step="1"><span>px</span></label>
-                                    </div>
-                                </section>
-                                <section class="editor-section">
-                                    <div class="editor-section-title">页码</div>
-                                    <div class="editor-grid">
-                                        <label class="editor-check wide"><input class="form-check-input" id="setting-page-number" type="checkbox">显示页码</label>
-                                        <label class="editor-field wide">字体<select class="form-select form-select-sm" id="setting-page-font"><option value='"Times New Roman", SimSun, "Songti SC", serif'>宋体 + 新罗马</option><option value='SimSun, "Songti SC", serif'>宋体</option><option value='"Microsoft YaHei", "PingFang SC", sans-serif'>微软雅黑</option><option value='SimHei, "PingFang SC", sans-serif'>黑体</option></select></label>
-                                        <label class="editor-field">字号<select class="form-select form-select-sm" id="setting-page-size"><option value="10px">10px</option><option value="12px">12px</option><option value="14px">14px</option><option value="16px">16px</option></select></label>
-                                        <label class="editor-check"><input class="form-check-input" id="setting-page-bold" type="checkbox">加粗</label>
-                                    </div>
-                                </section>
-                            </div>
-                        </div>
-                        <div class="editor-panel-footer">
-                            <button type="button" class="editor-reset btn btn-outline-secondary btn-sm w-100" id="editor-reset">恢复考试默认</button>
-                        </div>
-                    </aside>
-                </div>
-                <div class="question-float-toolbar" id="question-float-toolbar" role="toolbar" aria-label="当前题目排版工具" aria-hidden="true" data-active-block-id="">
-                    <span class="question-toolbar-label" id="question-toolbar-label">当前题目</span>
-                    <div class="btn-group btn-group-sm" role="group" aria-label="答题行数">
-                        <button type="button" class="btn btn-outline-secondary" data-question-action="remove-line" title="减少一行答题空间" aria-label="减少一行答题空间">−</button>
-                        <span class="question-line-count" id="question-line-count" aria-live="polite">0 行</span>
-                        <button type="button" class="btn btn-outline-secondary" data-question-action="add-line" title="增加一行答题空间" aria-label="增加一行答题空间">+</button>
-                    </div>
-                    <button type="button" class="btn btn-outline-secondary" data-question-action="add-lines" title="增加四行答题空间">+4行</button>
-                    <div class="btn-group btn-group-sm" role="group" aria-label="手动分页">
-                        <button type="button" class="btn btn-outline-secondary" data-question-action="break-before" aria-label="在本题前分页" aria-pressed="false"><span class="question-toolbar-wide-label">前分页</span><span class="question-toolbar-short-label" aria-hidden="true">前</span></button>
-                        <button type="button" class="btn btn-outline-secondary" data-question-action="break-after" aria-label="在本题后分页" aria-pressed="false"><span class="question-toolbar-wide-label">后分页</span><span class="question-toolbar-short-label" aria-hidden="true">后</span></button>
-                    </div>
-                    <button type="button" class="btn btn-outline-danger" data-question-action="clear" title="清除本题留白和分页"><span class="question-toolbar-wide-label">清除</span><span aria-hidden="true">×</span></button>
-                </div>
-                <script>
-                    const sourceContent = document.getElementById('source-content');
-                    const paperContainer = document.getElementById('paper-container');
-                    const pageViewport = document.getElementById('page-viewport');
-                    const paperWidthPx = 210 * (96 / 25.4);
-                    const paperHeightPx = 297 * (96 / 25.4);
-                    const zoomSteps = [0.25, 0.33, 0.4, 0.5, 0.65, 0.8, 1, 1.25, 1.5, 2];
-                    const overflowTolerance = 0.75;
-                    const previewSettings = ${previewSettingsJson};
-                    const editorPanel = document.getElementById('editor-panel');
-                    const editorToggle = document.getElementById('editor-toggle');
-                    const editorResizeHandle = document.getElementById('editor-resize-handle');
-                    const questionToolbar = document.getElementById('question-float-toolbar');
-                    const editorSaveStatus = document.getElementById('editor-save-status');
-                    const layoutPresetNote = document.getElementById('layout-preset-note');
-                    const layoutPresets = Object.freeze({
-                        exam: {
-                            label: '考试标准',
-                            settings: {
-                                font: '"Times New Roman", SimSun, "Songti SC", serif', size: '16px', lineHeight: '1.5',
-                                titleSize: '24px', pageFont: '"Times New Roman", SimSun, "Songti SC", serif', pageSize: '12px',
-                                pageBold: true, showPageNumber: true, pageMargins: '18,15,22,15', questionSpacing: '10',
-                                paragraphSpacing: '8', contentAlign: 'left', numberGap: '0.55', answerRowHeight: '1.8', pageGap: '20',
-                                previewLayout: 'double', previewZoom: 'auto'
-                            }
-                        },
-                        'word-normal': { label: 'Word 普通', settings: { pageMargins: '25.4,25.4,25.4,25.4' } },
-                        'word-narrow': { label: 'Word 窄', settings: { pageMargins: '12.7,12.7,12.7,12.7' } },
-                        'word-moderate': { label: 'Word 适中', settings: { pageMargins: '25.4,19.05,25.4,19.05' } },
-                        'word-wide': { label: 'Word 宽', settings: { pageMargins: '25.4,50.8,25.4,50.8' } },
-                        compact: { label: '紧凑省纸', settings: { pageMargins: '12,12,16,12', questionSpacing: '4', paragraphSpacing: '4', lineHeight: '1.35' } }
-                    });
-                    let currentLayout = previewSettings.previewLayout;
-                    let currentZoom = previewSettings.previewZoom;
-                    let currentScale = 1;
-                    let currentPanelWidth = clamp(previewSettings.editorPanelWidth, 280, 520, 340);
-                    let currentEditorTab = previewSettings.editorPanelTab === 'page' ? 'page' : 'document';
-                    let editorOpen = window.innerWidth > 900 && previewSettings.editorOpen !== false;
-                    let activeBlockId = previewSettings.readingAnchor?.blockId || '';
-                    let pendingReadingAnchor = previewSettings.readingAnchor || null;
-                    const blockEdits = normalizeBlockEdits(previewSettings.documentEdits);
-                    let renderFrame = 0;
-                    let toolbarPositionFrame = 0;
-                    let editorApplyTimer = 0;
-                    let settingsSaveTimer = 0;
-                    let zoomPreferenceTimer = 0;
-                    let isRendering = false;
-                    let renderAgain = false;
-                    let renderVersion = 0;
-
-                    function setSaveStatus(message) {
-                        if (editorSaveStatus) editorSaveStatus.textContent = message;
-                    }
-
-                    function updateLayoutPresetUI() {
-                        const requested = layoutPresets[previewSettings.layoutPreset] ? previewSettings.layoutPreset : 'custom';
-                        const preset = layoutPresets[requested];
-                        const matchesPreset = preset && Object.entries(preset.settings).every(([key, value]) => String(previewSettings[key]) === String(value));
-                        const activePreset = matchesPreset ? requested : 'custom';
-                        document.querySelectorAll('[data-layout-preset]').forEach(button => {
-                            const active = button.dataset.layoutPreset === activePreset;
-                            button.classList.toggle('is-active', active);
-                            button.setAttribute('aria-pressed', String(active));
-                        });
-                        if (layoutPresetNote) {
-                            layoutPresetNote.textContent = activePreset === 'custom'
-                                ? '当前为自定义版式，所有改动会自动记住。'
-                                : '当前使用“' + layoutPresets[activePreset].label + '”，仍可继续微调并自动保存。';
-                        }
-                    }
-
-                    function savePreviewPreference(key, value) {
-                        window.parent.postMessage({ type: 'saveZujuanPreviewPreference', key: key, value: String(value) }, '*');
-                    }
-
-                    function savePrintSettings() {
-                        previewSettings.documentEdits = serializeBlockEdits();
-                        previewSettings.editorPanelWidth = String(currentPanelWidth);
-                        previewSettings.editorPanelTab = currentEditorTab;
-                        previewSettings.editorOpen = editorOpen;
-                        window.parent.postMessage({ type: 'saveZujuanPrintSettings', settings: previewSettings }, '*');
-                        setSaveStatus('已自动保存');
-                    }
-
-                    function clamp(value, min, max, fallback) {
-                        const number = Number(value);
-                        return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
-                    }
-
-                    function normalizeBlockEdits(input) {
-                        const normalized = {};
-                        if (!input || typeof input !== 'object') return normalized;
-                        Object.entries(input).forEach(([blockId, state]) => {
-                            if (!state || typeof state !== 'object') return;
-                            const extraLines = Math.round(clamp(state.extraLines, 0, 40, 0));
-                            const breakBefore = Boolean(state.breakBefore);
-                            const breakAfter = Boolean(state.breakAfter);
-                            if (extraLines || breakBefore || breakAfter) {
-                                normalized[blockId] = { extraLines, breakBefore, breakAfter };
-                            }
-                        });
-                        return normalized;
-                    }
-
-                    function getBlockEdit(blockId) {
-                        if (!blockEdits[blockId]) {
-                            blockEdits[blockId] = { extraLines: 0, breakBefore: false, breakAfter: false };
-                        }
-                        return blockEdits[blockId];
-                    }
-
-                    function serializeBlockEdits() {
-                        const serialized = {};
-                        Object.entries(blockEdits).forEach(([blockId, state]) => {
-                            const extraLines = Math.round(clamp(state.extraLines, 0, 40, 0));
-                            const breakBefore = Boolean(state.breakBefore);
-                            const breakAfter = Boolean(state.breakAfter);
-                            if (extraLines || breakBefore || breakAfter) {
-                                serialized[blockId] = { extraLines, breakBefore, breakAfter };
-                            }
-                        });
-                        return serialized;
-                    }
-
-                    function applyBlockEditsToSource() {
-                        Array.from(sourceContent.children)
-                            .filter(element => element.classList.contains('page-break'))
-                            .forEach(element => element.remove());
-                        sourceContent.querySelectorAll('.q-wrapper > .answer-blank, .q-wrapper > .answer-blank-large')
-                            .forEach(element => element.remove());
-                        const wrappers = Array.from(sourceContent.children).filter(element => element.classList.contains('q-wrapper'));
-
-                        wrappers.forEach(wrapper => {
-                            const state = getBlockEdit(wrapper.dataset.blockId);
-                            wrapper.dataset.extraLines = String(state.extraLines);
-                            for (let index = 0; index < state.extraLines; index++) {
-                                const blank = document.createElement('div');
-                                blank.className = 'answer-blank';
-                                blank.dataset.lineIndex = String(index + 1);
-                                blank.setAttribute('aria-hidden', 'true');
-                                wrapper.appendChild(blank);
-                            }
-                        });
-
-                        wrappers.forEach(wrapper => {
-                            const state = getBlockEdit(wrapper.dataset.blockId);
-                            if (state.breakBefore && !wrapper.previousElementSibling?.classList.contains('page-break')) {
-                                const marker = document.createElement('div');
-                                marker.className = 'page-break';
-                                marker.dataset.ownerBlockId = wrapper.dataset.blockId;
-                                marker.dataset.breakSide = 'before';
-                                wrapper.parentNode.insertBefore(marker, wrapper);
-                            }
-                            if (state.breakAfter && !wrapper.nextElementSibling?.classList.contains('page-break')) {
-                                const marker = document.createElement('div');
-                                marker.className = 'page-break';
-                                marker.dataset.ownerBlockId = wrapper.dataset.blockId;
-                                marker.dataset.breakSide = 'after';
-                                wrapper.parentNode.insertBefore(marker, wrapper.nextSibling);
-                            }
-                        });
-                        previewSettings.documentEdits = serializeBlockEdits();
-                    }
-
-                    function setSelectValue(id, value) {
-                        const select = document.getElementById(id);
-                        if (!select) return;
-                        const matchingOption = Array.from(select.options).find(option => option.value === String(value));
-                        if (matchingOption) {
-                            select.value = matchingOption.value;
-                            return;
-                        }
-                        const custom = new Option('自定义', String(value));
-                        select.add(custom, 0);
-                        select.value = custom.value;
-                    }
-
-                    function writeSettingsToEditor() {
-                        const margins = String(previewSettings.pageMargins).split(',');
-                        setSelectValue('setting-mode', previewSettings.mode);
-                        document.getElementById('setting-title').value = previewSettings.title || '';
-                        setSelectValue('setting-title-size', previewSettings.titleSize);
-                        document.getElementById('setting-spacing').value = previewSettings.questionSpacing;
-                        setSelectValue('setting-font', previewSettings.font);
-                        setSelectValue('setting-size', previewSettings.size);
-                        setSelectValue('setting-line-height', previewSettings.lineHeight);
-                        document.getElementById('setting-paragraph-spacing').value = previewSettings.paragraphSpacing;
-                        setSelectValue('setting-align', previewSettings.contentAlign);
-                        document.getElementById('setting-number-gap').value = previewSettings.numberGap;
-                        ['top', 'right', 'bottom', 'left'].forEach((side, index) => {
-                            document.getElementById('setting-margin-' + side).value = margins[index] || 15;
-                        });
-                        document.getElementById('setting-answer-row-height').value = previewSettings.answerRowHeight;
-                        document.getElementById('setting-page-gap').value = previewSettings.pageGap;
-                        document.getElementById('setting-page-number').checked = previewSettings.showPageNumber !== false;
-                        setSelectValue('setting-page-font', previewSettings.pageFont);
-                        setSelectValue('setting-page-size', previewSettings.pageSize);
-                        document.getElementById('setting-page-bold').checked = Boolean(previewSettings.pageBold);
-                        updateLayoutPresetUI();
-                    }
-
-                    function readSettingsFromEditor() {
-                        const margin = side => clamp(document.getElementById('setting-margin-' + side).value, 8, 55, 15);
-                        return {
-                            mode: document.getElementById('setting-mode').value,
-                            title: document.getElementById('setting-title').value.trim(),
-                            titleSize: document.getElementById('setting-title-size').value,
-                            questionSpacing: String(clamp(document.getElementById('setting-spacing').value, 0, 32, 10)),
-                            font: document.getElementById('setting-font').value,
-                            size: document.getElementById('setting-size').value,
-                            lineHeight: document.getElementById('setting-line-height').value,
-                            paragraphSpacing: String(clamp(document.getElementById('setting-paragraph-spacing').value, 0, 24, 8)),
-                            contentAlign: document.getElementById('setting-align').value === 'justify' ? 'justify' : 'left',
-                            numberGap: String(clamp(document.getElementById('setting-number-gap').value, 0.2, 2, 0.55)),
-                            pageMargins: [margin('top'), margin('right'), margin('bottom'), margin('left')].join(','),
-                            layoutPreset: layoutPresets[previewSettings.layoutPreset] ? previewSettings.layoutPreset : 'custom',
-                            answerRowHeight: String(clamp(document.getElementById('setting-answer-row-height').value, 1, 6, 1.8)),
-                            pageGap: String(clamp(document.getElementById('setting-page-gap').value, 8, 48, 20)),
-                            showPageNumber: document.getElementById('setting-page-number').checked,
-                            pageFont: document.getElementById('setting-page-font').value,
-                            pageSize: document.getElementById('setting-page-size').value,
-                            pageBold: document.getElementById('setting-page-bold').checked,
-                            previewLayout: currentLayout,
-                            previewZoom: currentZoom,
-                            editorPanelWidth: String(currentPanelWidth),
-                            editorPanelTab: currentEditorTab,
-                            editorOpen,
-                            documentEdits: serializeBlockEdits(),
-                            readingAnchor: captureReadingAnchor()
-                        };
-                    }
-
-                    function applyLayoutPreset(name) {
-                        const preset = layoutPresets[name];
-                        if (!preset) return;
-                        Object.assign(previewSettings, preset.settings, { layoutPreset: name });
-                        currentLayout = previewSettings.previewLayout;
-                        currentZoom = previewSettings.previewZoom;
-                        writeSettingsToEditor();
-                        applyDocumentStyles();
-                        applyPreviewView();
-                        scheduleRender();
-                        setSaveStatus('正在保存…');
-                        scheduleSettingsSave();
-                    }
-
-                    function applyFormulaScale() {
-                        const ratio = clamp(Number.parseFloat(previewSettings.size) / 14, 0.65, 2.2, 1);
-                        document.documentElement.style.setProperty('--formula-scale', String(ratio));
-                        sourceContent.querySelectorAll('img.zujuanjs-formula-svg').forEach(image => {
-                            let baseWidth = Number.parseFloat(image.dataset.formulaBaseWidth);
-                            let baseHeight = Number.parseFloat(image.dataset.formulaBaseHeight);
-                            if (!Number.isFinite(baseWidth) || baseWidth <= 0) {
-                                baseWidth = image.naturalWidth || 0;
-                                if (baseWidth > 0) image.dataset.formulaBaseWidth = String(baseWidth);
-                            }
-                            if (!Number.isFinite(baseHeight) || baseHeight <= 0) {
-                                baseHeight = image.naturalHeight || 0;
-                                if (baseHeight > 0) image.dataset.formulaBaseHeight = String(baseHeight);
-                            }
-                            if (baseWidth > 0) {
-                                image.style.width = (baseWidth * ratio) + 'px';
-                                image.style.height = baseHeight > 0 ? (baseHeight * ratio) + 'px' : 'auto';
-                            } else if (baseHeight > 0) {
-                                image.style.height = (baseHeight * ratio) + 'px';
-                                image.style.width = 'auto';
-                            }
-                        });
-                    }
-
-                    function applyDocumentStyles() {
-                        const margins = String(previewSettings.pageMargins).split(',').map(value => clamp(value, 8, 55, 15));
-                        const top = margins[0], right = margins[1], bottom = margins[2], left = margins[3];
-                        const contentWidth = 210 - left - right;
-                        const contentHeight = 297 - top - bottom;
-                        const root = document.documentElement;
-                        root.style.setProperty('--question-font', previewSettings.font);
-                        root.style.setProperty('--question-size', previewSettings.size);
-                        root.style.setProperty('--question-line-height', previewSettings.lineHeight);
-                        root.style.setProperty('--page-font', previewSettings.pageFont);
-                        root.style.setProperty('--page-size', previewSettings.pageSize);
-                        root.style.setProperty('--page-weight', previewSettings.pageBold ? 'bold' : 'normal');
-                        root.style.setProperty('--page-margin-top', top + 'mm');
-                        root.style.setProperty('--page-margin-right', right + 'mm');
-                        root.style.setProperty('--page-margin-bottom', bottom + 'mm');
-                        root.style.setProperty('--page-margin-left', left + 'mm');
-                        root.style.setProperty('--page-content-width', contentWidth + 'mm');
-                        root.style.setProperty('--page-content-height', contentHeight + 'mm');
-                        root.style.setProperty('--page-image-max-height', Math.max(20, contentHeight - 12) + 'mm');
-                        root.style.setProperty('--page-footer-bottom', Math.max(5, Math.min(9, bottom / 3)) + 'mm');
-                        root.style.setProperty('--question-spacing', clamp(previewSettings.questionSpacing, 0, 32, 10) + 'px');
-                        root.style.setProperty('--title-size', clamp(previewSettings.titleSize, 18, 36, 24) + 'px');
-                        root.style.setProperty('--paragraph-spacing', clamp(previewSettings.paragraphSpacing, 0, 24, 8) + 'px');
-                        root.style.setProperty('--number-gap', clamp(previewSettings.numberGap, 0.2, 2, 0.55) + 'em');
-                        root.style.setProperty('--answer-row-height', clamp(previewSettings.answerRowHeight, 1, 6, 1.8) + 'em');
-                        root.style.setProperty('--page-gap', clamp(previewSettings.pageGap, 8, 48, 20) + 'px');
-                        root.style.setProperty('--content-align', previewSettings.contentAlign === 'justify' ? 'justify' : 'left');
-
-                        const title = sourceContent.querySelector('[data-document-title]');
-                        if (title) {
-                            title.textContent = previewSettings.title || '';
-                            title.style.display = previewSettings.title ? '' : 'none';
-                            title.style.fontFamily = previewSettings.font;
-                        }
-                        sourceContent.querySelectorAll('.zujuanjs-question, .zujuanjs-answer-item').forEach(element => {
-                            element.style.fontFamily = previewSettings.font;
-                            element.style.fontSize = previewSettings.size;
-                            element.style.lineHeight = previewSettings.lineHeight;
-                        });
-                        sourceContent.querySelectorAll('.zujuanjs-section-title, .zujuanjs-answer-title').forEach(element => {
-                            element.style.fontFamily = previewSettings.font;
-                        });
-                        applyFormulaScale();
-                    }
-
-                    function setEditorTab(tab, persist = true) {
-                        currentEditorTab = tab === 'page' ? 'page' : 'document';
-                        previewSettings.editorPanelTab = currentEditorTab;
-                        document.querySelectorAll('[data-editor-tab]').forEach(button => {
-                            const active = button.dataset.editorTab === currentEditorTab;
-                            button.classList.toggle('active', active);
-                            button.setAttribute('aria-selected', String(active));
-                            button.tabIndex = active ? 0 : -1;
-                        });
-                        document.querySelectorAll('.editor-pane').forEach(pane => {
-                            pane.hidden = pane.id !== 'editor-pane-' + currentEditorTab;
-                        });
-                        if (persist) savePreviewPreference('editorPanelTab', currentEditorTab);
-                    }
-
-                    function applyEditorPanelWidth(width, persist = false) {
-                        currentPanelWidth = Math.round(clamp(width, 280, 520, 340));
-                        previewSettings.editorPanelWidth = String(currentPanelWidth);
-                        document.documentElement.style.setProperty('--editor-panel-width', currentPanelWidth + 'px');
-                        editorResizeHandle.setAttribute('aria-valuenow', String(currentPanelWidth));
-                        if (persist) savePreviewPreference('editorPanelWidth', currentPanelWidth);
-                        applyPreviewView();
-                    }
-
-                    function toggleEditor(open, persist = true) {
-                        editorOpen = typeof open === 'boolean' ? open : !editorOpen;
-                        previewSettings.editorOpen = editorOpen;
-                        if (!editorOpen && editorPanel.contains(document.activeElement)) editorToggle.focus();
-                        if (editorOpen && window.innerWidth <= 680) hideQuestionToolbar();
-                        document.body.classList.toggle('editor-open', editorOpen);
-                        editorToggle.classList.toggle('active', editorOpen);
-                        editorToggle.setAttribute('aria-pressed', String(editorOpen));
-                        editorToggle.setAttribute('aria-expanded', String(editorOpen));
-                        editorPanel.setAttribute('aria-hidden', String(!editorOpen));
-                        editorPanel.inert = !editorOpen;
-                        if (persist) savePreviewPreference('editorOpen', editorOpen);
-                        requestAnimationFrame(() => {
-                            applyPreviewView();
-                            scheduleQuestionToolbarPosition();
-                        });
-                    }
-
-                    function scheduleSettingsSave() {
-                        clearTimeout(settingsSaveTimer);
-                        setSaveStatus('正在保存…');
-                        settingsSaveTimer = window.setTimeout(savePrintSettings, 180);
-                    }
-
-                    function applyEditorSettings() {
-                        Object.assign(previewSettings, readSettingsFromEditor());
-                        currentLayout = previewSettings.previewLayout;
-                        currentZoom = previewSettings.previewZoom;
-                        applyDocumentStyles();
-                        applyPreviewView();
-                        scheduleRender();
-                        scheduleSettingsSave();
-                    }
-
-                    function queueEditorSettings() {
-                        clearTimeout(editorApplyTimer);
-                        editorApplyTimer = window.setTimeout(applyEditorSettings, 60);
-                    }
-
-                    function getAutoScale() {
-                        const pageCount = currentLayout === 'double' && window.innerWidth > 680 ? 2 : 1;
-                        const gap = window.innerWidth <= 680 ? 12 : clamp(previewSettings.pageGap, 8, 48, 20);
-                        const padding = window.innerWidth <= 680 ? 24 : 48;
-                        const available = Math.max(220, pageViewport.clientWidth - padding - gap * (pageCount - 1));
-                        return Math.max(0.32, Math.min(1, available / (paperWidthPx * pageCount)));
-                    }
-
-                    function applyPreviewView(zoomFocus = null) {
-                        const readingAnchor = zoomFocus ? null : captureReadingAnchor();
-                        currentScale = currentZoom === 'auto'
-                            ? getAutoScale()
-                            : Math.max(0.25, Math.min(2, Number(currentZoom) || 1));
-                        const root = document.documentElement;
-                        root.style.setProperty('--preview-scale', String(currentScale));
-                        root.style.setProperty('--paper-display-width', (paperWidthPx * currentScale) + 'px');
-                        root.style.setProperty('--paper-display-height', (paperHeightPx * currentScale) + 'px');
-                        paperContainer.classList.toggle('layout-single', currentLayout === 'single');
-                        paperContainer.classList.toggle('layout-double', currentLayout === 'double');
-
-                        document.querySelectorAll('[data-layout]').forEach(button => {
-                            button.classList.toggle('active', button.dataset.layout === currentLayout);
-                            button.setAttribute('aria-pressed', String(button.dataset.layout === currentLayout));
-                        });
-                        const zoomValue = document.getElementById('zoom-value');
-                        zoomValue.textContent = (currentZoom === 'auto' ? '自动 ' : '') + Math.round(currentScale * 100) + '%';
-                        requestAnimationFrame(() => {
-                            if (zoomFocus) restoreZoomFocus(zoomFocus);
-                            else restoreReadingAnchor(readingAnchor);
-                            scheduleQuestionToolbarPosition();
-                        });
-                    }
-
-                    function setPreviewLayout(layout) {
-                        if (!['single', 'double'].includes(layout)) return;
-                        currentLayout = layout;
-                        previewSettings.previewLayout = layout;
-                        applyPreviewView();
-                        savePreviewPreference('previewLayout', layout);
-                        savePrintSettings();
-                    }
-
-                    function setPreviewZoom(zoom, focusPoint = null) {
-                        const zoomFocus = focusPoint && zoom !== 'auto'
-                            ? captureZoomFocus(focusPoint.clientX, focusPoint.clientY)
-                            : null;
-                        currentZoom = zoom === 'auto' ? 'auto' : String(Math.max(0.25, Math.min(2, Number(zoom) || 1)));
-                        previewSettings.previewZoom = currentZoom;
-                        applyPreviewView(zoomFocus);
-                        clearTimeout(zoomPreferenceTimer);
-                        zoomPreferenceTimer = window.setTimeout(() => {
-                            savePreviewPreference('previewZoom', currentZoom);
-                            savePrintSettings();
-                        }, 180);
-                    }
-
-                    function stepPreviewZoom(direction) {
-                        const base = currentScale;
-                        const candidates = direction > 0
-                            ? zoomSteps.filter(value => value > base + 0.01)
-                            : zoomSteps.filter(value => value < base - 0.01).reverse();
-                        setPreviewZoom(candidates[0] || (direction > 0 ? zoomSteps[zoomSteps.length - 1] : zoomSteps[0]));
-                    }
-
-                    function getRenderedFragments(blockId) {
-                        if (!blockId) return [];
-                        return Array.from(paperContainer.querySelectorAll('.q-wrapper'))
-                            .filter(fragment => fragment.dataset.blockId === blockId);
-                    }
-
-                    function captureZoomFocus(clientX, clientY) {
-                        const hit = document.elementFromPoint(clientX, clientY);
-                        const paper = hit?.closest?.('.paper');
-                        if (!paper) return null;
-                        const papers = Array.from(paperContainer.querySelectorAll('.paper'));
-                        const paperIndex = papers.indexOf(paper);
-                        const rect = paper.getBoundingClientRect();
-                        if (paperIndex < 0 || !rect.width || !rect.height) return null;
-                        return {
-                            paperIndex,
-                            xRatio: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
-                            yRatio: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
-                            clientX,
-                            clientY
-                        };
-                    }
-
-                    function restoreZoomFocus(focus) {
-                        if (!focus) return;
-                        const paper = paperContainer.querySelectorAll('.paper')[focus.paperIndex];
-                        if (!paper) return;
-                        const rect = paper.getBoundingClientRect();
-                        const focusedX = rect.left + rect.width * focus.xRatio;
-                        const focusedY = rect.top + rect.height * focus.yRatio;
-                        pageViewport.scrollLeft += focusedX - focus.clientX;
-                        pageViewport.scrollTop += focusedY - focus.clientY;
-                    }
-
-                    function zoomAtPoint(deltaY, clientX, clientY) {
-                        const rawFactor = Math.exp(-deltaY * 0.002);
-                        const factor = Math.max(0.85, Math.min(1.15, rawFactor));
-                        const nextScale = Math.max(0.25, Math.min(2, currentScale * factor));
-                        if (Math.abs(nextScale - currentScale) < 0.001) return;
-                        setPreviewZoom(String(Math.round(nextScale * 1000) / 1000), { clientX, clientY });
-                    }
-
-                    function captureReadingAnchor() {
-                        const viewportRect = pageViewport.getBoundingClientRect();
-                        if (!viewportRect.height) return null;
-
-                        if (activeBlockId) {
-                            const fragments = getRenderedFragments(activeBlockId);
-                            const visible = fragments
-                                .map((fragment, index) => ({ fragment, index, rect: fragment.getBoundingClientRect() }))
-                                .filter(item => item.rect.bottom > viewportRect.top + 2 && item.rect.top < viewportRect.bottom - 2)
-                                .sort((a, b) => Math.abs(a.rect.top - viewportRect.top - 24) - Math.abs(b.rect.top - viewportRect.top - 24));
-                            if (visible[0]) {
-                                return {
-                                    blockId: activeBlockId,
-                                    fragmentIndex: visible[0].index,
-                                    offset: visible[0].rect.top - viewportRect.top
-                                };
-                            }
-                        }
-
-                        const shells = Array.from(paperContainer.querySelectorAll('.paper-shell'));
-                        const pageIndex = shells.findIndex(shell => shell.getBoundingClientRect().bottom > viewportRect.top + 8);
-                        if (pageIndex < 0) return null;
-                        return {
-                            pageIndex,
-                            offset: shells[pageIndex].getBoundingClientRect().top - viewportRect.top
-                        };
-                    }
-
-                    function restoreReadingAnchor(anchor) {
-                        if (!anchor) return;
-                        const viewportRect = pageViewport.getBoundingClientRect();
-                        let target = null;
-                        if (anchor.blockId) {
-                            const fragments = getRenderedFragments(anchor.blockId);
-                            target = fragments[Math.min(Math.max(0, Number(anchor.fragmentIndex) || 0), Math.max(0, fragments.length - 1))] || null;
-                        } else if (Number.isInteger(anchor.pageIndex)) {
-                            target = paperContainer.querySelectorAll('.paper-shell')[anchor.pageIndex] || null;
-                        }
-                        if (!target) return;
-                        const delta = target.getBoundingClientRect().top - viewportRect.top - (Number(anchor.offset) || 0);
-                        if (Math.abs(delta) > 0.5) pageViewport.scrollTop += delta;
-                    }
-
-                    function setQuestionToolbarVisible(visible) {
-                        questionToolbar.classList.toggle('is-visible', visible);
-                        questionToolbar.setAttribute('aria-hidden', String(!visible));
-                    }
-
-                    function hideQuestionToolbar(clearSelection = true) {
-                        setQuestionToolbarVisible(false);
-                        if (clearSelection) {
-                            activeBlockId = '';
-                            questionToolbar.dataset.activeBlockId = '';
-                            document.body.classList.remove('question-tools-open');
-                            paperContainer.querySelectorAll('.q-wrapper.is-selected').forEach(fragment => fragment.classList.remove('is-selected'));
-                        }
-                    }
-
-                    function updateQuestionToolbarState() {
-                        if (!activeBlockId) return;
-                        questionToolbar.dataset.activeBlockId = activeBlockId;
-                        const sourceWrapper = Array.from(sourceContent.querySelectorAll('.q-wrapper'))
-                            .find(wrapper => wrapper.dataset.blockId === activeBlockId);
-                        if (!sourceWrapper) {
-                            hideQuestionToolbar();
-                            return;
-                        }
-                        const state = getBlockEdit(activeBlockId);
-                        document.getElementById('question-toolbar-label').textContent = sourceWrapper.dataset.blockLabel || '当前题目';
-                        document.getElementById('question-line-count').textContent = state.extraLines + ' 行';
-                        const removeButton = questionToolbar.querySelector('[data-question-action="remove-line"]');
-                        const clearButton = questionToolbar.querySelector('[data-question-action="clear"]');
-                        removeButton.disabled = state.extraLines <= 0;
-                        clearButton.disabled = state.extraLines <= 0 && !state.breakBefore && !state.breakAfter;
-                        ['before', 'after'].forEach(side => {
-                            const button = questionToolbar.querySelector('[data-question-action="break-' + side + '"]');
-                            button.setAttribute('aria-pressed', String(Boolean(state['break' + side[0].toUpperCase() + side.slice(1)])));
-                        });
-                        const wrappers = Array.from(sourceContent.querySelectorAll('.q-wrapper'));
-                        questionToolbar.querySelector('[data-question-action="break-before"]').disabled = wrappers[0] === sourceWrapper;
-                    }
-
-                    function scheduleQuestionToolbarPosition() {
-                        if (toolbarPositionFrame) cancelAnimationFrame(toolbarPositionFrame);
-                        toolbarPositionFrame = requestAnimationFrame(() => {
-                            toolbarPositionFrame = 0;
-                            positionQuestionToolbar();
-                        });
-                    }
-
-                    function positionQuestionToolbar() {
-                        if (!activeBlockId || (editorOpen && window.innerWidth <= 680)) {
-                            setQuestionToolbarVisible(false);
-                            return;
-                        }
-                        const viewportRect = pageViewport.getBoundingClientRect();
-                        setQuestionToolbarVisible(true);
-                        const toolbarRect = questionToolbar.getBoundingClientRect();
-                        const margin = 8;
-                        const left = Math.max(
-                            viewportRect.left + margin,
-                            Math.min(
-                                viewportRect.left + (viewportRect.width - toolbarRect.width) / 2,
-                                viewportRect.right - toolbarRect.width - margin
-                            )
-                        );
-                        questionToolbar.style.top = '64px';
-                        questionToolbar.style.left = Math.round(left) + 'px';
-                    }
-
-                    function activateQuestion(wrapper) {
-                        const blockId = wrapper?.dataset.blockId;
-                        if (!blockId) return;
-                        activeBlockId = blockId;
-                        document.body.classList.add('question-tools-open');
-                        questionToolbar.dataset.activeBlockId = blockId;
-                        paperContainer.querySelectorAll('.q-wrapper').forEach(fragment => {
-                            fragment.classList.toggle('is-selected', fragment.dataset.blockId === blockId);
-                        });
-                        updateQuestionToolbarState();
-                        scheduleQuestionToolbarPosition();
-                    }
-
-                    function bindRenderedQuestionInteractions() {
-                        paperContainer.querySelectorAll('.q-wrapper').forEach(wrapper => {
-                            wrapper.addEventListener('pointerenter', () => activateQuestion(wrapper));
-                            wrapper.addEventListener('focusin', () => activateQuestion(wrapper));
-                            wrapper.addEventListener('click', event => {
-                                event.stopPropagation();
-                                activateQuestion(wrapper);
-                            });
-                            wrapper.addEventListener('keydown', event => {
-                                if (!['Enter', ' '].includes(event.key)) return;
-                                event.preventDefault();
-                                activateQuestion(wrapper);
-                            });
-                        });
-                    }
-
-                    function performQuestionAction(action) {
-                        if (!activeBlockId) return;
-                        const state = getBlockEdit(activeBlockId);
-                        if (action === 'remove-line') state.extraLines = Math.max(0, state.extraLines - 1);
-                        else if (action === 'add-line') state.extraLines = Math.min(40, state.extraLines + 1);
-                        else if (action === 'add-lines') state.extraLines = Math.min(40, state.extraLines + 4);
-                        else if (action === 'break-before') state.breakBefore = !state.breakBefore;
-                        else if (action === 'break-after') state.breakAfter = !state.breakAfter;
-                        else if (action === 'clear') {
-                            state.extraLines = 0;
-                            state.breakBefore = false;
-                            state.breakAfter = false;
-                        } else return;
-
-                        if (!state.extraLines && !state.breakBefore && !state.breakAfter) delete blockEdits[activeBlockId];
-                        applyBlockEditsToSource();
-                        updateQuestionToolbarState();
-                        scheduleRender();
-                        scheduleSettingsSave();
-                    }
-
-                    function createPaper() {
-                        const shell = document.createElement('div');
-                        shell.className = 'paper-shell';
-                        const paper = document.createElement('section');
-                        paper.className = 'paper';
-                        paper.innerHTML = '<div class="paper-content"></div><div class="page-footer"></div>';
-                        shell.appendChild(paper);
-                        paperContainer.appendChild(shell);
-                        return { paper: paper, content: paper.querySelector('.paper-content') };
-                    }
-
-                    function pageHasContent(content) {
-                        return Array.from(content.children).some(el => !el.classList.contains('manual-break-indicator'));
-                    }
-
-                    function hasPrintableContent(node) {
-                        const copy = node.cloneNode(true);
-                        copy.querySelectorAll('.q-toolbar').forEach(el => el.remove());
-                        if (copy.textContent.replace(/\s/g, '')) return true;
-                        return !!copy.querySelector('img, table, svg, canvas, mjx-container, .MathJax, .katex, .answer-blank, .answer-blank-large');
-                    }
-
-                    function nodeOverflowsPage(node, pageContent) {
-                        const pageBottom = pageContent.getBoundingClientRect().bottom;
-                        if (node.classList.contains('q-wrapper')) {
-                            // 题目的段后距可以落在页边距中；只按真实文字行和不可拆元素判定溢出。
-                            return !!findOverflowBoundary(node, pageBottom);
-                        }
-                        return node.getBoundingClientRect().bottom > pageBottom + overflowTolerance;
-                    }
-
-                    function boundaryBefore(element) {
-                        const parent = element.parentNode;
-                        if (!parent) return null;
-                        return { container: parent, offset: Array.prototype.indexOf.call(parent.childNodes, element) };
-                    }
-
-                    function textOverflowBoundary(textNode, pageBottom) {
-                        if (!textNode.data.length) return null;
-                        const fullRange = document.createRange();
-                        fullRange.selectNodeContents(textNode);
-                        const overflows = Array.from(fullRange.getClientRects()).some(rect => rect.bottom > pageBottom + overflowTolerance);
-                        if (!overflows) return null;
-
-                        // 二分查找第一个落在下一页的字符。同一行的字符共享底边，
-                        // 因此切点会落在整行之前，不会把一行截成两半。
-                        let low = 0;
-                        let high = textNode.data.length - 1;
-                        while (low < high) {
-                            const middle = Math.floor((low + high) / 2);
-                            const range = document.createRange();
-                            range.setStart(textNode, 0);
-                            range.setEnd(textNode, middle + 1);
-                            const prefixOverflows = Array.from(range.getClientRects()).some(rect => rect.bottom > pageBottom + overflowTolerance);
-                            if (prefixOverflows) high = middle;
-                            else low = middle + 1;
-                        }
-                        return { container: textNode, offset: low };
-                    }
-
-                    function findOverflowBoundary(root, pageBottom) {
-                        const atomicSelector = 'img, table, svg, canvas, pre, br, mjx-container, .MathJax, .katex, .answer-blank, .answer-blank-large';
-
-                        function visit(parent) {
-                            for (const child of Array.from(parent.childNodes)) {
-                                if (child.nodeType === Node.TEXT_NODE) {
-                                    const boundary = textOverflowBoundary(child, pageBottom);
-                                    if (boundary) return boundary;
-                                    continue;
-                                }
-                                if (child.nodeType !== Node.ELEMENT_NODE || child.classList.contains('q-toolbar')) continue;
-
-                                const rect = child.getBoundingClientRect();
-                                if (rect.top >= pageBottom - overflowTolerance && hasPrintableContent(child)) {
-                                    return boundaryBefore(child);
-                                }
-                                if (child.matches(atomicSelector)) {
-                                    if (rect.bottom > pageBottom + overflowTolerance) return boundaryBefore(child);
-                                    continue;
-                                }
-
-                                const nestedBoundary = visit(child);
-                                if (nestedBoundary) return nestedBoundary;
-
-                                // 兼容没有文字节点、但自身有高度的站点组件。
-                                if (rect.bottom > pageBottom + overflowTolerance && !child.textContent.trim()) {
-                                    return boundaryBefore(child);
-                                }
-                            }
-                            return null;
-                        }
-
-                        return visit(root);
-                    }
-
-                    function preserveQuestionIndent(fragment, original) {
-                        const layout = fragment.querySelector('.zujuanjs-question-layout');
-                        if (!layout || layout.querySelector('.zujuanjs-question-number')) return;
-                        const originalNumber = original.querySelector('.zujuanjs-question-number');
-                        if (!originalNumber) return;
-                        const placeholder = originalNumber.cloneNode(true);
-                        placeholder.classList.add('continuation-placeholder');
-                        placeholder.setAttribute('aria-hidden', 'true');
-                        layout.insertBefore(placeholder, layout.firstChild);
-                    }
-
-                    function splitQuestionAt(node, boundary) {
-                        if (!boundary) return null;
-                        const firstRange = document.createRange();
-                        firstRange.selectNodeContents(node);
-                        firstRange.setEnd(boundary.container, boundary.offset);
-
-                        const secondRange = document.createRange();
-                        secondRange.selectNodeContents(node);
-                        secondRange.setStart(boundary.container, boundary.offset);
-
-                        const first = node.cloneNode(false);
-                        const second = node.cloneNode(false);
-                        first.appendChild(firstRange.cloneContents());
-                        second.appendChild(secondRange.cloneContents());
-                        preserveQuestionIndent(first, node);
-                        preserveQuestionIndent(second, node);
-
-                        first.classList.add('continues-on-next');
-                        second.classList.remove('continues-on-next');
-                        second.classList.add('continued-from-previous');
-
-                        if (!hasPrintableContent(first) || !hasPrintableContent(second)) return null;
-                        return { first: first, second: second };
-                    }
-
-                    function addManualBreakMarker(pageContent) {
-                        const marker = document.createElement('div');
-                        marker.className = 'manual-break-indicator';
-                        marker.textContent = '手动分页';
-                        pageContent.appendChild(marker);
-                    }
-
-                    function updatePageNumbers() {
-                        const papers = Array.from(paperContainer.querySelectorAll('.paper'));
-                        papers.forEach((paper, index) => {
-                            const footer = paper.querySelector('.page-footer');
-                            footer.textContent = (index + 1) + ' / ' + papers.length;
-                            footer.style.display = previewSettings.showPageNumber === false ? 'none' : '';
-                        });
-                        document.getElementById('preview-page-count').textContent = '共 ' + papers.length + ' 页';
-                    }
-
-                    function renderPages() {
-                        if (isRendering) {
-                            renderAgain = true;
-                            return;
-                        }
-                        isRendering = true;
-                        const readingAnchor = pendingReadingAnchor || captureReadingAnchor();
-                        pendingReadingAnchor = null;
-                        paperContainer.textContent = '';
-
-                        const queue = Array.from(sourceContent.children, child => child.cloneNode(true));
-                        let page = createPaper();
-                        let guard = 0;
-
-                        while (queue.length && guard < 10000) {
-                            guard++;
-                            const node = queue.shift();
-
-                            if (node.classList.contains('page-break')) {
-                                if (pageHasContent(page.content)) {
-                                    addManualBreakMarker(page.content);
-                                    page = createPaper();
-                                }
-                                continue;
-                            }
-
-                            const pageAlreadyHasContent = pageHasContent(page.content);
-                            page.content.appendChild(node);
-                            if (!nodeOverflowsPage(node, page.content)) continue;
-
-                            let split = null;
-                            if (node.classList.contains('q-wrapper')) {
-                                const pageBottom = page.content.getBoundingClientRect().bottom;
-                                split = splitQuestionAt(node, findOverflowBoundary(node, pageBottom));
-                            }
-
-                            if (split) {
-                                node.remove();
-                                page.content.appendChild(split.first);
-                                if (!nodeOverflowsPage(split.first, page.content)) {
-                                    page = createPaper();
-                                    queue.unshift(split.second);
-                                    continue;
-                                }
-                                split.first.remove();
-                            } else {
-                                node.remove();
-                            }
-
-                            if (pageAlreadyHasContent) {
-                                page = createPaper();
-                                queue.unshift(node);
-                            } else {
-                                // 超过一整页且无法拆分的单个图片/表格，保留在本页以避免死循环。
-                                page.content.appendChild(node);
-                            }
-                        }
-
-                        const papers = Array.from(paperContainer.querySelectorAll('.paper'));
-                        for (let i = papers.length - 1; i > 0; i--) {
-                            const content = papers[i].querySelector('.paper-content');
-                            if (pageHasContent(content)) break;
-                            papers[i].closest('.paper-shell')?.remove();
-                        }
-
-                        updatePageNumbers();
-                        renderVersion++;
-                        paperContainer.dataset.renderVersion = String(renderVersion);
-                        if (activeBlockId) {
-                            paperContainer.querySelectorAll('.q-wrapper').forEach(fragment => {
-                                fragment.classList.toggle('is-selected', fragment.dataset.blockId === activeBlockId);
-                            });
-                        }
-                        bindRenderedQuestionInteractions();
-                        restoreReadingAnchor(readingAnchor);
-                        updateQuestionToolbarState();
-                        scheduleQuestionToolbarPosition();
-                        isRendering = false;
-                        document.dispatchEvent(new CustomEvent('zujuan-preview-rendered', {
-                            detail: { version: renderVersion, pages: paperContainer.querySelectorAll('.paper').length }
-                        }));
-                        if (renderAgain) {
-                            renderAgain = false;
-                            scheduleRender();
-                        }
-                    }
-
-                    function scheduleRender() {
-                        if (renderFrame) cancelAnimationFrame(renderFrame);
-                        renderFrame = requestAnimationFrame(function() {
-                            renderFrame = 0;
-                            renderPages();
-                        });
-                    }
-
-                    document.querySelectorAll('[data-layout]').forEach(button => {
-                        button.addEventListener('click', () => setPreviewLayout(button.dataset.layout));
-                    });
-                    document.querySelector('[data-zoom="out"]').addEventListener('click', () => stepPreviewZoom(-1));
-                    document.querySelector('[data-zoom="in"]').addEventListener('click', () => stepPreviewZoom(1));
-                    document.querySelector('[data-zoom="auto"]').addEventListener('click', () => setPreviewZoom('auto'));
-                    editorToggle.addEventListener('click', () => toggleEditor());
-                    document.getElementById('editor-close').addEventListener('click', () => toggleEditor(false));
-
-                    document.querySelectorAll('[data-editor-tab]').forEach(button => {
-                        button.addEventListener('click', () => setEditorTab(button.dataset.editorTab));
-                        button.addEventListener('keydown', event => {
-                            if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-                            event.preventDefault();
-                            const nextTab = button.dataset.editorTab === 'document' ? 'page' : 'document';
-                            setEditorTab(nextTab);
-                            document.querySelector('[data-editor-tab="' + nextTab + '"]').focus();
-                        });
-                    });
-
-                    document.querySelectorAll('[data-layout-preset]').forEach(button => {
-                        button.addEventListener('click', () => applyLayoutPreset(button.dataset.layoutPreset));
-                    });
-
-                    const editorControls = Array.from(editorPanel.querySelectorAll('input, select'));
-                    editorControls.forEach(control => {
-                        const eventName = control.tagName === 'INPUT' && ['text', 'number'].includes(control.type) ? 'input' : 'change';
-                        control.addEventListener(eventName, () => {
-                            previewSettings.layoutPreset = 'custom';
-                            updateLayoutPresetUI();
-                            setSaveStatus('正在保存…');
-                            if (control.id === 'setting-mode') {
-                                const nextSettings = readSettingsFromEditor();
-                                window.parent.postMessage({ type: 'rebuildZujuanPreview', settings: nextSettings }, '*');
-                                return;
-                            }
-                            queueEditorSettings();
-                        });
-                    });
-                    document.getElementById('editor-reset').addEventListener('click', () => {
-                        applyLayoutPreset('exam');
-                    });
-
-                    let resizePointerId = null;
-                    let resizeStartX = 0;
-                    let resizeStartWidth = currentPanelWidth;
-                    editorResizeHandle.addEventListener('pointerdown', event => {
-                        if (window.innerWidth <= 680) return;
-                        resizePointerId = event.pointerId;
-                        resizeStartX = event.clientX;
-                        resizeStartWidth = currentPanelWidth;
-                        editorResizeHandle.setPointerCapture(event.pointerId);
-                        document.body.classList.add('editor-resizing');
-                        event.preventDefault();
-                    });
-                    editorResizeHandle.addEventListener('pointermove', event => {
-                        if (event.pointerId !== resizePointerId) return;
-                        applyEditorPanelWidth(resizeStartWidth + resizeStartX - event.clientX);
-                    });
-                    const finishPanelResize = event => {
-                        if (event.pointerId !== resizePointerId) return;
-                        resizePointerId = null;
-                        document.body.classList.remove('editor-resizing');
-                        applyEditorPanelWidth(currentPanelWidth, true);
-                        scheduleSettingsSave();
-                    };
-                    editorResizeHandle.addEventListener('pointerup', finishPanelResize);
-                    editorResizeHandle.addEventListener('pointercancel', finishPanelResize);
-                    editorResizeHandle.addEventListener('keydown', event => {
-                        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                        event.preventDefault();
-                        if (event.key === 'Home') applyEditorPanelWidth(280, true);
-                        else if (event.key === 'End') applyEditorPanelWidth(520, true);
-                        else applyEditorPanelWidth(currentPanelWidth + (event.key === 'ArrowLeft' ? 10 : -10), true);
-                        scheduleSettingsSave();
-                    });
-
-                    questionToolbar.addEventListener('click', event => {
-                        const button = event.target.closest('[data-question-action]');
-                        if (!button || button.disabled) return;
-                        event.preventDefault();
-                        performQuestionAction(button.dataset.questionAction);
-                    });
-
-                    paperContainer.addEventListener('click', event => {
-                        if (!event.target.closest('.q-wrapper')) hideQuestionToolbar();
-                    });
-                    pageViewport.addEventListener('scroll', scheduleQuestionToolbarPosition, { passive: true });
-                    pageViewport.addEventListener('pointerdown', () => pageViewport.focus({ preventScroll: true }));
-                    pageViewport.addEventListener('wheel', event => {
-                        if (!event.ctrlKey && !event.metaKey) return;
-                        event.preventDefault();
-                        pageViewport.focus({ preventScroll: true });
-                        zoomAtPoint(event.deltaY, event.clientX, event.clientY);
-                    }, { passive: false });
-                    let gestureStartScale = currentScale;
-                    pageViewport.addEventListener('gesturestart', event => {
-                        gestureStartScale = currentScale;
-                        event.preventDefault();
-                    }, { passive: false });
-                    pageViewport.addEventListener('gesturechange', event => {
-                        event.preventDefault();
-                        const viewportRect = pageViewport.getBoundingClientRect();
-                        const clientX = Number.isFinite(event.clientX) ? event.clientX : (viewportRect.left + viewportRect.right) / 2;
-                        const clientY = Number.isFinite(event.clientY) ? event.clientY : (viewportRect.top + viewportRect.bottom) / 2;
-                        setPreviewZoom(String(Math.max(0.25, Math.min(2, gestureStartScale * (Number(event.scale) || 1)))), { clientX, clientY });
-                    }, { passive: false });
-                    document.addEventListener('keydown', event => {
-                        if (event.key === 'Escape' && activeBlockId) {
-                            hideQuestionToolbar();
-                            return;
-                        }
-                        const typingTarget = event.target instanceof Element && event.target.closest('input, select, textarea');
-                        if ((!event.ctrlKey && !event.metaKey) || event.altKey || typingTarget) return;
-                        if (['+', '=', 'Add'].includes(event.key)) {
-                            event.preventDefault();
-                            stepPreviewZoom(1);
-                        } else if (['-', '_', 'Subtract'].includes(event.key)) {
-                            event.preventDefault();
-                            stepPreviewZoom(-1);
-                        } else if (event.key === '0') {
-                            event.preventDefault();
-                            setPreviewZoom('auto');
-                        }
-                    });
-
-                    window.addEventListener('load', scheduleRender);
-                    window.addEventListener('beforeprint', renderPages);
-                    window.addEventListener('resize', () => {
-                        if (window.innerWidth <= 680 && editorOpen && activeBlockId) hideQuestionToolbar();
-                        if (currentZoom === 'auto') applyPreviewView();
-                        else scheduleQuestionToolbarPosition();
-                    });
-                    if (document.fonts && document.fonts.ready) {
-                        document.fonts.ready.then(scheduleRender);
-                    }
-
-                    sourceContent.querySelectorAll('img').forEach(img => {
-                        if (!img.complete) {
-                            img.addEventListener('load', () => {
-                                applyFormulaScale();
-                                scheduleRender();
-                            }, { once: true });
-                            img.addEventListener('error', scheduleRender, { once: true });
-                        }
-                    });
-                    editorPanel.classList.add('editor-initializing');
-                    document.body.classList.toggle('question-tools-open', Boolean(activeBlockId));
-                    applyBlockEditsToSource();
-                    writeSettingsToEditor();
-                    applyDocumentStyles();
-                    applyEditorPanelWidth(currentPanelWidth);
-                    setEditorTab(currentEditorTab, false);
-                    toggleEditor(editorOpen, false);
-                    requestAnimationFrame(() => editorPanel.classList.remove('editor-initializing'));
-                    scheduleRender();
-                </script>
-            </body>
-            </html>
-            `;
+        if (answersAtEnd && answerHtml) {
+          endAnswers.push(
+            `<div class="q-wrapper" data-block-id="answer-${question.index}" data-block-label="${escapeHtmlAttr(`\u7B2C ${question.index} \u9898\u89E3\u6790`)}" tabindex="0" aria-label="${escapeHtmlAttr(`\u7B2C ${question.index} \u9898\u89E3\u6790`)}"><div class="xkw-answer-item"><div class="xkw-answer-title">\u7B2C ${question.index} \u9898\u89E3\u6790</div>${answerHtml}</div></div>`
+          );
         }
+      }
+    }
+    if (answersAtEnd && endAnswers.length) {
+      chunks.push(`<div class="xkw-section-title" data-answers-section="true">\u53C2\u8003\u7B54\u6848\u4E0E\u89E3\u6790</div>`);
+      chunks.push(...endAnswers);
+    }
+    return chunks.join("\n");
+  }
 
-        openPreview(htmlContent) {
-            let overlay = document.getElementById('zujuanjs-preview-overlay');
-            if (!overlay) {
-                overlay = document.createElement('div');
-                overlay.id = 'zujuanjs-preview-overlay';
-                document.body.appendChild(overlay);
-            }
-            const iframe = document.createElement('iframe');
-            iframe.title = '试卷排版预览';
-            iframe.srcdoc = htmlContent;
-            overlay.innerHTML = '';
-            overlay.appendChild(iframe);
-        }
+  // src/preview/styles.js
+  function buildPreviewStyles(initialSettings) {
+    const margins = String(initialSettings.pageMargins || "18,15,22,15").split(",").map((val) => Number(val));
+    const [mTop, mRight, mBottom, mLeft] = margins.length === 4 && margins.every((val) => Number.isFinite(val)) ? margins : [18, 15, 22, 15];
+    return `
+    :root {
+      --doc-font: ${initialSettings.font};
+      --doc-size: ${initialSettings.size};
+      --doc-line-height: ${initialSettings.lineHeight};
+      --title-size: ${initialSettings.titleSize};
+      --margin-top: ${mTop}mm;
+      --margin-right: ${mRight}mm;
+      --margin-bottom: ${mBottom}mm;
+      --margin-left: ${mLeft}mm;
+      --question-spacing: ${Number(initialSettings.questionSpacing) || 10}px;
+      --paragraph-spacing: ${Number(initialSettings.paragraphSpacing) || 8}px;
+      --number-gap: ${Number(initialSettings.numberGap) || 0.55}em;
+      --content-align: ${initialSettings.contentAlign === "justify" ? "justify" : "left"};
+      --answer-row-height: ${Number(initialSettings.answerRowHeight) || 1.8}em;
+      --page-gap: ${Number(initialSettings.pageGap) || 20}px;
+      --page-font: ${initialSettings.pageFont || initialSettings.font};
+      --page-size: ${initialSettings.pageSize || "12px"};
+      --page-weight: ${initialSettings.pageBold ? "700" : "400"};
+      --editor-width: ${Number(initialSettings.editorPanelWidth) || 340}px;
+      --toolbar-h: 52px;
     }
 
-    new PaperPrinter();
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1f242d;
+      color: #1f2937;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Top Toolbar */
+    .preview-toolbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--toolbar-h);
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(16px) saturate(160%);
+      -webkit-backdrop-filter: blur(16px) saturate(160%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      z-index: 1000;
+      box-shadow: 0 4px 18px rgba(2, 6, 23, 0.32), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .toolbar-group-left { justify-self: start; }
+    .toolbar-group-zoom { justify-self: center; }
+    .toolbar-group-right { justify-self: end; }
+    .toolbar-segment {
+      display: inline-flex;
+      align-items: center;
+      height: 34px;
+      padding: 2px;
+      gap: 2px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 10px;
+    }
+    .tb-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 11px;
+      margin: 0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease, filter 0.15s ease;
+    }
+    .tb-btn:active { transform: scale(0.96); }
+    .tb-btn svg { width: 14px; height: 14px; flex-shrink: 0; display: block; }
+    .toolbar-segment .tb-btn {
+      height: 28px;
+      padding: 0 10px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+    }
+    .toolbar-segment .tb-btn[data-zoom="out"],
+    .toolbar-segment .tb-btn[data-zoom="in"] {
+      width: 28px;
+      padding: 0;
+      font-size: 15px;
+    }
+    .toolbar-segment .tb-btn[data-zoom="auto"] {
+      min-width: 78px;
+    }
+    .tb-btn:hover { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+    .tb-btn.active {
+      background: #2563eb;
+      color: #ffffff;
+      border-color: rgba(147, 197, 253, 0.35);
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+    }
+    #editor-toggle.active {
+      background: rgba(59, 130, 246, 0.22);
+      color: #bfdbfe;
+      border-color: rgba(96, 165, 250, 0.5);
+      box-shadow: none;
+    }
+    #editor-toggle.active:hover {
+      background: rgba(59, 130, 246, 0.3);
+      color: #ffffff;
+    }
+    .tb-btn-primary {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      border-color: rgba(147, 197, 253, 0.3);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    }
+    .tb-btn-primary:hover { filter: brightness(1.08); }
+    .tb-btn-accent {
+      background: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+      border-color: rgba(110, 231, 183, 0.3);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    }
+    .tb-btn-accent:hover { filter: brightness(1.08); }
+    .tb-btn-close {
+      width: 34px;
+      padding: 0;
+      font-size: 17px;
+    }
+    .tb-btn-close:hover { background: #dc2626; border-color: #dc2626; color: #ffffff; }
+    .preview-page-count {
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      color: #cbd5e1;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 0 11px;
+      border-radius: 9px;
+      white-space: nowrap;
+    }
+
+    /* Hidden staging area for source blocks */
+    #source-content {
+      position: fixed;
+      left: -99999px;
+      top: 0;
+      visibility: hidden;
+      pointer-events: none;
+      width: calc(210mm - var(--margin-left) - var(--margin-right));
+    }
+
+    /* Workspace */
+    .preview-workspace {
+      position: fixed;
+      top: var(--toolbar-h);
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      overflow: hidden;
+    }
+    .page-viewport {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      overflow: auto;
+      padding: 22px 18px 72px;
+      outline: none;
+      -webkit-overflow-scrolling: touch;
+    }
+    .paper-container {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: flex-start;
+      gap: var(--page-gap);
+      margin: 0 auto;
+    }
+    .paper-container.layout-single {
+      flex-direction: column;
+      align-items: center;
+      flex-wrap: nowrap;
+    }
+    .paper-shell {
+      position: relative;
+      flex-shrink: 0;
+    }
+    .paper {
+      width: 210mm;
+      height: 297mm;
+      background: #ffffff;
+      border-radius: 2px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38), 0 2px 6px rgba(0, 0, 0, 0.2);
+      position: relative;
+      transform-origin: top left;
+      overflow: hidden;
+    }
+    .paper-content {
+      position: absolute;
+      top: var(--margin-top);
+      right: var(--margin-right);
+      bottom: var(--margin-bottom);
+      left: var(--margin-left);
+      overflow: hidden;
+      font-family: var(--doc-font);
+      font-size: var(--doc-size);
+      line-height: var(--doc-line-height);
+      color: #000000;
+      text-align: var(--content-align);
+      word-break: break-word;
+    }
+    .paper-footer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 7mm;
+      text-align: center;
+      font-family: var(--page-font);
+      font-size: var(--page-size);
+      font-weight: var(--page-weight);
+      color: #222222;
+      pointer-events: none;
+    }
+    body.hide-page-numbers .paper-footer { display: none; }
+
+    /* Printable Paper Typography */
+    .xkw-print-title {
+      text-align: center;
+      font-family: var(--doc-font);
+      font-size: var(--title-size);
+      font-weight: 700;
+      line-height: 1.35;
+      margin: 0 0 14px;
+      color: #000000;
+    }
+    .xkw-section-title {
+      font-family: var(--doc-font);
+      font-size: 1.04em;
+      font-weight: 700;
+      margin: 12px 0 8px;
+      color: #000000;
+    }
+    .q-wrapper {
+      position: relative;
+      margin: 0 0 var(--question-spacing);
+      border-radius: 4px;
+      outline: 2px solid transparent;
+      outline-offset: 2px;
+      transition: outline-color 0.14s ease, background-color 0.14s ease;
+    }
+    .q-wrapper:hover { outline-color: rgba(37, 99, 235, 0.35); }
+    .q-wrapper.active-block {
+      outline-color: #2563eb;
+      background-color: rgba(37, 99, 235, 0.03);
+    }
+    .xkw-question-layout {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--number-gap);
+    }
+    .xkw-question-number {
+      flex-shrink: 0;
+      font-weight: 600;
+    }
+    .xkw-question-body {
+      flex: 1;
+      min-width: 0;
+    }
+    .xkw-question-body p,
+    .xkw-answer-block p {
+      margin: 0 0 var(--paragraph-spacing);
+    }
+    .xkw-question-body p:last-child,
+    .xkw-answer-block p:last-child {
+      margin-bottom: 0;
+    }
+    .xkw-question-body table[name="optionsTable"] {
+      width: 100% !important;
+      border-collapse: collapse;
+      margin-top: 4px;
+      table-layout: fixed;
+    }
+    .xkw-question-body table[name="optionsTable"] td {
+      padding: 2px 8px 2px 0;
+      vertical-align: top;
+    }
+    .xkw-figure-img {
+      max-width: 100%;
+      height: auto;
+      vertical-align: middle;
+    }
+    .xkw-formula-svg {
+      vertical-align: middle;
+      display: inline-block;
+    }
+    .xkw-formula-mathml {
+      display: inline;
+      vertical-align: baseline;
+    }
+    math.xkw-mathml {
+      font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", "Times New Roman", serif;
+      font-size: 1.03em;
+      line-height: 1;
+    }
+    .xkw-formula-latex {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: #eff6ff;
+      color: #1e40af;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+    .zh-latin-gap {
+      display: inline-block;
+      width: 0.16em;
+    }
+    .xkw-answer-block {
+      margin-top: 6px;
+      padding-top: 4px;
+      border-top: 1px dashed #d1d5db;
+    }
+    .xkw-answer-row, .xkw-parse-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .xkw-tag-label {
+      flex-shrink: 0;
+      font-weight: 700;
+      color: #111827;
+    }
+    .xkw-answer-content, .xkw-parse-content {
+      flex: 1;
+      min-width: 0;
+    }
+    .xkw-line {
+      margin: 0 0 3px;
+    }
+    .xkw-line:last-child {
+      margin-bottom: 0;
+    }
+    .q-wrapper-continued {
+      padding-left: 1.4em;
+    }
+    .xkw-answer-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .xkw-answer-space {
+      display: block;
+      width: 100%;
+      height: calc(var(--answer-lines, 0) * var(--answer-row-height));
+      border: 1px dashed rgba(37, 99, 235, 0.25);
+      border-radius: 4px;
+      margin-top: 4px;
+      background: repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent calc(var(--answer-row-height) - 1px),
+        rgba(37, 99, 235, 0.1) calc(var(--answer-row-height) - 1px),
+        rgba(37, 99, 235, 0.1) var(--answer-row-height)
+      );
+    }
+    .manual-break-badge {
+      font-size: 11px;
+      color: #dc2626;
+      border-top: 1.5px dashed #ef4444;
+      text-align: center;
+      padding-top: 2px;
+      margin: 4px 0;
+      user-select: none;
+    }
+
+    /* Right Editor Drawer */
+    .editor-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(3px);
+      -webkit-backdrop-filter: blur(3px);
+      z-index: 940;
+    }
+    .editor-sheet-grabber {
+      display: none;
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      margin: 8px auto 2px;
+      flex-shrink: 0;
+    }
+    .editor-panel {
+      position: relative;
+      width: var(--editor-width);
+      flex-shrink: 0;
+      height: 100%;
+      background: #ffffff;
+      border-left: 1px solid #d1d5db;
+      display: flex;
+      flex-direction: column;
+      box-shadow: -4px 0 18px rgba(0, 0, 0, 0.12);
+      z-index: 50;
+    }
+    body:not(.editor-open) .editor-panel { display: none; }
+    .editor-resize-handle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -4px;
+      width: 8px;
+      cursor: col-resize;
+      z-index: 60;
+    }
+    .editor-resize-handle:hover { background: rgba(37, 99, 235, 0.2); }
+    .editor-header {
+      height: var(--toolbar-h);
+      flex-shrink: 0;
+      padding: 0 14px;
+      border-bottom: 1px solid #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .editor-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #0f172a;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .editor-close-btn {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #475569;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 17px;
+      line-height: 1;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .editor-close-btn:hover { background: #e2e8f0; color: #0f172a; }
+    .editor-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 4px;
+      margin: 10px 14px 0;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      border-radius: 11px;
+      flex-shrink: 0;
+    }
+    .editor-tab-btn {
+      height: 32px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: #475569;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .editor-tab-btn.active {
+      background: #ffffff;
+      color: #1d4ed8;
+      border-color: #dbeafe;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+    .editor-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 14px 20px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .editor-section {
+      margin-bottom: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .editor-section:last-child { border-bottom: none; margin-bottom: 0; }
+    .editor-section-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #64748b;
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .editor-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .editor-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #475569;
+    }
+    .editor-field.wide { grid-column: 1 / -1; }
+    .editor-input, .editor-select {
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 9px;
+      font-size: 12.5px;
+      color: #0f172a;
+      background: #ffffff;
+      width: 100%;
+      font-variant-numeric: tabular-nums;
+    }
+    .editor-select {
+      appearance: none;
+      -webkit-appearance: none;
+      padding-right: 30px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2364748b' d='M2.22 4.22a.75.75 0 0 1 1.06 0L6 6.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L2.22 5.28a.75.75 0 0 1 0-1.06Z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 10px center;
+      background-size: 12px 12px;
+    }
+    .editor-input:focus, .editor-select:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+    }
+    .editor-check {
+      height: 36px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #1e293b;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .editor-check.wide { grid-column: 1 / -1; }
+    .editor-check input[type="checkbox"] {
+      appearance: none;
+      -webkit-appearance: none;
+      position: relative;
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      cursor: pointer;
+      flex-shrink: 0;
+      margin: 0;
+      transition: background 0.16s ease;
+    }
+    .editor-check input[type="checkbox"]::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+      transition: transform 0.16s ease;
+    }
+    .editor-check input[type="checkbox"]:checked { background: #2563eb; }
+    .editor-check input[type="checkbox"]:checked::after { transform: translateX(14px); }
+    .editor-presets {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .preset-btn {
+      height: 38px;
+      text-align: center;
+      padding: 0 10px;
+      border: 1px solid #e2e8f0;
+      border-radius: 9px;
+      background: #f8fafc;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1;
+      color: #1e293b;
+      transition: all 0.14s ease;
+    }
+    .preset-btn:hover { background: #f1f5f9; border-color: #cbd5e1; }
+    .preset-btn.active { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.16); }
+    .editor-footer {
+      padding: 12px 14px;
+      border-top: 1px solid #e5e7eb;
+      background: #f8fafc;
+    }
+    .editor-action-btn {
+      width: 100%;
+      height: 40px;
+      padding: 0 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      margin-bottom: 8px;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease, filter 0.14s ease;
+    }
+    .editor-action-btn svg { width: 15px; height: 15px; flex-shrink: 0; display: block; }
+    .editor-action-btn:last-child { margin-bottom: 0; }
+    .editor-action-btn:active { transform: scale(0.98); }
+    .editor-action-btn:hover { background: #f1f5f9; border-color: #94a3b8; }
+    .editor-action-btn.primary {
+      background: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+      border-color: #0f766e;
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(5, 150, 105, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    }
+    .editor-action-btn.primary:hover { filter: brightness(1.06); }
+    .formula-stat-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 10px 8px;
+      font-size: 11.5px;
+      color: #64748b;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      text-align: center;
+      margin-bottom: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .formula-stat-card strong {
+      display: block;
+      font-size: 17px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 2px;
+    }
+
+    /* Per-question Floating Toolbar */
+    .question-float-toolbar {
+      position: fixed;
+      z-index: 900;
+      display: none;
+      align-items: center;
+      gap: 5px;
+      height: 40px;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(16px) saturate(160%);
+      -webkit-backdrop-filter: blur(16px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f8fafc;
+      padding: 0 8px;
+      border-radius: 12px;
+      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .question-float-toolbar.visible { display: inline-flex; }
+    .qtb-btn {
+      height: 28px;
+      padding: 0 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.06);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .qtb-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .qtb-btn.active { background: #2563eb; border-color: #2563eb; }
+    .qtb-btn.danger:hover { background: #dc2626; border-color: #dc2626; }
+    .qtb-label {
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      font-weight: 700;
+      color: #93c5fd;
+      padding: 0 5px;
+      line-height: 1;
+    }
+    .qtb-count {
+      height: 28px;
+      min-width: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      color: #e2e8f0;
+      line-height: 1;
+    }
+
+    @keyframes xkwSheetUp {
+      from { transform: translateY(24px); opacity: 0.7; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    @media screen and (max-width: 820px) {
+      .preview-toolbar {
+        display: flex;
+        justify-content: space-between;
+        padding: 0 10px;
+        gap: 6px;
+      }
+      .tb-btn { height: 34px; padding: 0 10px; font-size: 12px; }
+      .toolbar-group-layout, .toolbar-group-zoom { display: none; }
+      .page-viewport { padding: 12px 10px 76px; }
+      body.editor-open .editor-backdrop { display: block; }
+      .editor-sheet-grabber { display: block; }
+      .editor-resize-handle { display: none; }
+      .editor-panel {
+        position: fixed;
+        top: auto;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100% !important;
+        height: auto;
+        max-height: 78vh;
+        border-left: none;
+        border-radius: 20px 20px 0 0;
+        box-shadow: 0 -12px 36px rgba(15, 23, 42, 0.35);
+        z-index: 950;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        animation: xkwSheetUp 0.18s ease-out;
+      }
+      .editor-input, .editor-select { height: 38px; font-size: 13px; }
+      .editor-tab-btn { height: 34px; font-size: 12.5px; }
+      .editor-action-btn { height: 42px; font-size: 13px; }
+      .question-float-toolbar.visible {
+        top: auto !important;
+        left: 10px !important;
+        right: 10px !important;
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+        height: 40px;
+        justify-content: flex-start;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        gap: 4px;
+        padding: 0 6px;
+        border-radius: 14px;
+      }
+      .question-float-toolbar .qft-label { padding: 0 5px; font-size: 11px; flex-shrink: 0; }
+      .question-float-toolbar .qft-btn { padding: 0 7px; font-size: 11.5px; flex-shrink: 0; }
+      .question-float-toolbar .qft-count { min-width: 28px; font-size: 11.5px; flex-shrink: 0; }
+    }
+    @media screen and (max-width: 560px) {
+      .tb-btn-md-quick { display: none; }
+      .tb-label-desktop { display: none; }
+      .preview-page-count { height: 34px; font-size: 11.5px; padding: 0 9px; }
+      .tb-btn { padding: 0 9px; height: 34px; font-size: 12px; gap: 4px; }
+      .tb-btn-close { width: 34px; padding: 0; }
+    }
+
+    @media print {
+      html, body {
+        width: 210mm !important;
+        height: auto !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+      }
+      .preview-toolbar,
+      .editor-panel,
+      .question-float-toolbar,
+      .manual-break-badge,
+      #source-content {
+        display: none !important;
+      }
+      .preview-workspace {
+        position: static !important;
+        display: block !important;
+        overflow: visible !important;
+      }
+      .page-viewport {
+        overflow: visible !important;
+        padding: 0 !important;
+      }
+      .paper-container {
+        display: block !important;
+        gap: 0 !important;
+      }
+      .paper-shell {
+        width: 210mm !important;
+        height: 297mm !important;
+        margin: 0 !important;
+        break-after: page;
+        page-break-after: always;
+      }
+      .paper-shell:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
+      .paper {
+        transform: none !important;
+        box-shadow: none !important;
+      }
+      .q-wrapper { outline: none !important; background: transparent !important; }
+      .xkw-answer-space { border: none !important; background: transparent !important; }
+    }
+  `;
+  }
+
+  // src/preview/template.js
+  function renderOptions(list, valueKey = "value", labelKey = "label") {
+    return list.map((item) => {
+      const val = typeof item === "string" ? item : item[valueKey];
+      const label = typeof item === "string" ? item : item[labelKey];
+      return `<option value="${escapeHtmlAttr(val)}">${escapeXmlText(label)}</option>`;
+    }).join("");
+  }
+  function buildPreviewDocumentHtml(paper, settings, studioScriptCode = "") {
+    const contentHtml = buildPreviewContentHtml(paper, settings);
+    const stylesCss = buildPreviewStyles(settings);
+    const stateJson = JSON.stringify({
+      settings,
+      paperMeta: {
+        paperId: paper.paperId,
+        bankId: paper.bankId,
+        title: paper.title,
+        questionCount: paper.questionCount,
+        formulaStats: paper.formulaStats
+      }
+    }).replace(/</g, "\\u003c");
+    const presetButtons = Object.entries(LAYOUT_PRESETS).map(
+      ([key, preset]) => `<button type="button" class="preset-btn" data-layout-preset="${escapeHtmlAttr(key)}"><span>${escapeXmlText(preset.label)}</span></button>`
+    ).join("");
+    const safeScript = String(studioScriptCode).replace(/<\/script/gi, "<\\/script");
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeXmlText(settings.title || paper.title || "A4 \u8BD5\u5377\u6392\u7248\u9884\u89C8")}</title>
+  <style>${stylesCss}</style>
+</head>
+<body>
+  <div class="preview-toolbar" role="toolbar" aria-label="\u8BD5\u5377\u6392\u7248\u5DE5\u5177\u680F">
+    <div class="toolbar-group toolbar-group-left">
+      <div class="toolbar-segment toolbar-group-layout" role="group" aria-label="\u9875\u9762\u6392\u5E03">
+        <button type="button" class="tb-btn" data-layout="single">\u5355\u9875</button>
+        <button type="button" class="tb-btn" data-layout="double">\u53CC\u9875</button>
+      </div>
+      <span class="preview-page-count" id="preview-page-count">\u6392\u7248\u4E2D\u2026</span>
+    </div>
+    <div class="toolbar-group toolbar-group-zoom">
+      <div class="toolbar-segment" role="group" aria-label="\u7F29\u653E">
+        <button type="button" class="tb-btn" data-zoom="out" title="\u7F29\u5C0F">\u2212</button>
+        <button type="button" class="tb-btn" id="zoom-value" data-zoom="auto" title="\u81EA\u52A8\u9002\u5E94">\u81EA\u52A8</button>
+        <button type="button" class="tb-btn" data-zoom="in" title="\u653E\u5927">+</button>
+      </div>
+    </div>
+    <div class="toolbar-group toolbar-group-right">
+      <button type="button" class="tb-btn tb-btn-accent" id="btn-export-word" title="\u5BFC\u51FA Word">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.5L9.5 0H4Zm5 1.5L12.5 5H9.5a.5.5 0 0 1-.5-.5V1.5ZM4.6 7.5h1.2l.8 3.2.9-3.2h1l.9 3.2.8-3.2h1.2l-1.4 5h-1.1l-.9-3.1-.9 3.1H6l-1.4-5Z"/></svg>
+        <span>DOCX</span>
+      </button>
+      <button type="button" class="tb-btn tb-btn-md-quick" id="btn-export-md" title="\u5BFC\u51FA Markdown">MD</button>
+      <button type="button" class="tb-btn" id="editor-toggle" title="\u6392\u7248\u5DE5\u5177">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM9.05 3a2.5 2.5 0 0 1 4.9 0H16v1h-2.05a2.5 2.5 0 0 1-4.9 0H0V3h9.05ZM4.5 7a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM2.05 8a2.5 2.5 0 0 1 4.9 0H16v1H6.95a2.5 2.5 0 0 1-4.9 0H0V8h2.05Zm9.45 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-2.45 1a2.5 2.5 0 0 1 4.9 0H16v1h-2.05a2.5 2.5 0 0 1-4.9 0H0v-1h9.05Z"/></svg>
+        <span>\u6392\u7248<span class="tb-label-desktop">\u5DE5\u5177</span></span>
+      </button>
+      <button type="button" class="tb-btn tb-btn-primary" id="btn-print" title="\u6253\u5370">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 1a2 2 0 0 0-2 2v2h2V3h6v2h2V3a2 2 0 0 0-2-2H5Zm-1 9h8v5H4v-5Zm1 1v3h6v-3H5ZM2 5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1V9h10v4h1a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H2Z"/></svg>
+        <span>\u6253\u5370</span>
+      </button>
+      <button type="button" class="tb-btn tb-btn-close" id="btn-close" title="\u5173\u95ED">\xD7</button>
+    </div>
+  </div>
+
+  <div id="source-content">${contentHtml}</div>
+
+  <div class="preview-workspace">
+    <main class="page-viewport" id="page-viewport" tabindex="0">
+      <div class="paper-container" id="paper-container"></div>
+    </main>
+
+    <div class="editor-backdrop" id="editor-backdrop" aria-hidden="true"></div>
+    <aside class="editor-panel" id="editor-panel" aria-label="\u6392\u7248\u4E0E\u516C\u5F0F\u5DE5\u5177">
+      <div class="editor-sheet-grabber" aria-hidden="true"></div>
+      <div class="editor-resize-handle" id="editor-resize-handle"></div>
+      <div class="editor-header">
+        <div class="editor-title">
+          <span>\u6392\u7248\u5DE5\u5177</span>
+        </div>
+        <button type="button" class="editor-close-btn" id="editor-close" aria-label="\u5173\u95ED\u9762\u677F">\xD7</button>
+      </div>
+      <div class="editor-tabs" role="tablist">
+        <button type="button" class="editor-tab-btn" data-editor-tab="document">\u6587\u6863</button>
+        <button type="button" class="editor-tab-btn" data-editor-tab="page">\u9875\u9762</button>
+        <button type="button" class="editor-tab-btn" data-editor-tab="formula">\u5BFC\u51FA</button>
+      </div>
+      <div class="editor-body">
+        <div data-editor-pane="document">
+          <section class="editor-section">
+            <div class="editor-section-title">\u5185\u5BB9\u4E0E\u89E3\u6790</div>
+            <div class="editor-grid">
+              <label class="editor-field wide">\u6253\u5370\u5185\u5BB9
+                <select class="editor-select" id="setting-mode">${renderOptions(PRINT_MODES)}</select>
+              </label>
+              <label class="editor-check wide">
+                <span>\u5305\u542B\u8BE6\u7EC6\u89E3\u6790</span>
+                <input type="checkbox" id="setting-include-parse">
+              </label>
+              <label class="editor-field wide">\u8BD5\u5377\u6807\u9898
+                <input class="editor-input" id="setting-title" type="text">
+              </label>
+              <label class="editor-field">\u6807\u9898\u5B57\u53F7
+                <select class="editor-select" id="setting-title-size">
+                  <option value="20px">20px</option>
+                  <option value="24px">24px</option>
+                  <option value="28px">28px</option>
+                  <option value="32px">32px</option>
+                </select>
+              </label>
+              <label class="editor-field">\u9898\u95F4\u8DDD (px)
+                <input class="editor-input" id="setting-spacing" type="number" min="0" max="32" step="1">
+              </label>
+            </div>
+          </section>
+          <section class="editor-section">
+            <div class="editor-section-title">\u6B63\u6587\u5B57\u4F53\u4E0E\u6392\u5E03</div>
+            <div class="editor-grid">
+              <label class="editor-field wide">\u5B57\u4F53
+                <select class="editor-select" id="setting-font">${renderOptions(FONT_OPTIONS)}</select>
+              </label>
+              <label class="editor-field">\u5B57\u53F7
+                <select class="editor-select" id="setting-size">${renderOptions(SIZE_OPTIONS)}</select>
+              </label>
+              <label class="editor-field">\u884C\u8DDD
+                <select class="editor-select" id="setting-line-height">${renderOptions(LINE_HEIGHT_OPTIONS)}</select>
+              </label>
+              <label class="editor-field">\u6BB5\u95F4\u8DDD (px)
+                <input class="editor-input" id="setting-paragraph-spacing" type="number" min="0" max="24" step="1">
+              </label>
+              <label class="editor-field">\u5BF9\u9F50
+                <select class="editor-select" id="setting-align">
+                  <option value="left">\u5DE6\u5BF9\u9F50</option>
+                  <option value="justify">\u4E24\u7AEF\u5BF9\u9F50</option>
+                </select>
+              </label>
+              <label class="editor-field wide">\u9898\u53F7\u95F4\u8DDD (em)
+                <input class="editor-input" id="setting-number-gap" type="number" min="0.2" max="2" step="0.05">
+              </label>
+            </div>
+          </section>
+        </div>
+
+        <div data-editor-pane="page" hidden>
+          <section class="editor-section">
+            <div class="editor-section-title">\u5E38\u7528\u7248\u5F0F\u9884\u8BBE</div>
+            <div class="editor-presets">${presetButtons}</div>
+          </section>
+          <section class="editor-section">
+            <div class="editor-section-title">\u9875\u8FB9\u8DDD (mm)</div>
+            <div class="editor-grid">
+              <label class="editor-field">\u4E0A<input class="editor-input" id="setting-margin-top" type="number" min="8" max="55" step="0.5"></label>
+              <label class="editor-field">\u53F3<input class="editor-input" id="setting-margin-right" type="number" min="8" max="55" step="0.5"></label>
+              <label class="editor-field">\u4E0B<input class="editor-input" id="setting-margin-bottom" type="number" min="8" max="55" step="0.5"></label>
+              <label class="editor-field">\u5DE6<input class="editor-input" id="setting-margin-left" type="number" min="8" max="55" step="0.5"></label>
+            </div>
+          </section>
+          <section class="editor-section">
+            <div class="editor-section-title">\u9875\u7801\u4E0E\u7B54\u9898\u533A</div>
+            <div class="editor-grid">
+              <label class="editor-field">\u7B54\u9898\u884C\u9AD8 (em)<input class="editor-input" id="setting-answer-row-height" type="number" min="1" max="6" step="0.1"></label>
+              <label class="editor-field">\u9875\u9762\u95F4\u8DDD (px)<input class="editor-input" id="setting-page-gap" type="number" min="8" max="48" step="1"></label>
+              <label class="editor-check wide"><span>\u663E\u793A\u9875\u7801</span><input type="checkbox" id="setting-page-number"></label>
+              <label class="editor-field wide">\u9875\u7801\u5B57\u4F53<select class="editor-select" id="setting-page-font">${renderOptions(FONT_OPTIONS)}</select></label>
+              <label class="editor-field">\u9875\u7801\u5B57\u53F7
+                <select class="editor-select" id="setting-page-size">
+                  <option value="10px">10px</option>
+                  <option value="12px">12px</option>
+                  <option value="14px">14px</option>
+                  <option value="16px">16px</option>
+                </select>
+              </label>
+              <label class="editor-check"><span>\u9875\u7801\u52A0\u7C97</span><input type="checkbox" id="setting-page-bold"></label>
+            </div>
+          </section>
+        </div>
+
+        <div data-editor-pane="formula" hidden>
+          <section class="editor-section">
+            <div class="editor-section-title">\u8BD5\u5377\u7EDF\u8BA1\u4E0E\u516C\u5F0F</div>
+            <div class="formula-stat-card">
+              <div><strong>${paper.questionCount}</strong>\u603B\u9898\u6570</div>
+              <div><strong>${paper.formulaStats.mathmlCount}</strong>MathML</div>
+              <div><strong>${paper.formulaStats.latexCount}</strong>LaTeX</div>
+            </div>
+            <div class="editor-grid">
+              <label class="editor-field wide">\u516C\u5F0F\u6E32\u67D3\u5F15\u64CE
+                <select class="editor-select" id="setting-formula-mode">${renderOptions(FORMULA_MODES)}</select>
+              </label>
+            </div>
+          </section>
+          <section class="editor-section">
+            <div class="editor-section-title">\u4E0B\u8F7D\u63A5\u7BA1</div>
+            <div class="editor-grid">
+              <label class="editor-check wide"><span>\u63A5\u7BA1\u539F\u751F\u4E0B\u8F7D\u6309\u94AE</span><input type="checkbox" id="setting-intercept-download"></label>
+              <label class="editor-field wide">\u63A5\u7BA1\u52A8\u4F5C
+                <select class="editor-select" id="setting-intercept-action">
+                  <option value="studio">\u6253\u5F00\u6392\u7248\u9884\u89C8</option>
+                  <option value="docx">\u76F4\u63A5\u5BFC\u51FA Word (.docx)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+          <section class="editor-section">
+            <div class="editor-section-title">\u6587\u6863\u5BFC\u51FA</div>
+            <button type="button" class="editor-action-btn primary" id="panel-export-word">
+              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.5L9.5 0H4Zm5 1.5L12.5 5H9.5a.5.5 0 0 1-.5-.5V1.5ZM4.6 7.5h1.2l.8 3.2.9-3.2h1l.9 3.2.8-3.2h1.2l-1.4 5h-1.1l-.9-3.1-.9 3.1H6l-1.4-5Z"/></svg>
+              <span>\u4E0B\u8F7D\u539F\u751F Word (.docx)</span>
+            </button>
+            <button type="button" class="editor-action-btn" id="panel-copy-word">\u590D\u5236 Word \u5BCC\u6587\u672C</button>
+            <button type="button" class="editor-action-btn" id="panel-export-md">\u4E0B\u8F7D Markdown (.md)</button>
+            <button type="button" class="editor-action-btn" id="panel-copy-md">\u590D\u5236 Markdown</button>
+          </section>
+        </div>
+      </div>
+      <div class="editor-footer">
+        <button type="button" class="editor-action-btn" id="editor-reset">\u6062\u590D\u9ED8\u8BA4</button>
+      </div>
+    </aside>
+  </div>
+
+  <div class="question-float-toolbar" id="question-float-toolbar" role="toolbar" aria-label="\u5F53\u524D\u9898\u76EE\u6392\u7248\u5DE5\u5177">
+    <span class="qtb-label" id="question-toolbar-label">\u7B2C 1 \u9898</span>
+    <button type="button" class="qtb-btn" data-qaction="remove-line" title="\u51CF\u5C11\u4E00\u884C\u7B54\u9898\u7A7A\u95F4">\u2212</button>
+    <span class="qtb-count" id="question-line-count">0 \u884C</span>
+    <button type="button" class="qtb-btn" data-qaction="add-line" title="\u589E\u52A0\u4E00\u884C\u7B54\u9898\u7A7A\u95F4">+</button>
+    <button type="button" class="qtb-btn" data-qaction="add-4" title="\u589E\u52A0\u56DB\u884C\u7B54\u9898\u7A7A\u95F4">+4\u884C</button>
+    <button type="button" class="qtb-btn" data-qaction="break-before">\u524D\u5206\u9875</button>
+    <button type="button" class="qtb-btn" data-qaction="break-after">\u540E\u5206\u9875</button>
+    <button type="button" class="qtb-btn danger" data-qaction="clear" title="\u6E05\u9664\u672C\u9898\u6392\u7248\u6807\u8BB0">\u6E05\u9664</button>
+  </div>
+
+  <script type="application/json" id="xkw-studio-state">${stateJson}<\/script>
+  <script>${safeScript}<\/script>
+</body>
+</html>`;
+  }
+
+  // src/preview/overlay.js
+  var OVERLAY_ID = "xkw-preview-overlay";
+  var PreviewOverlayController = class {
+    constructor(studioScriptCode = "") {
+      this.studioScriptCode = studioScriptCode;
+      this.currentPaper = null;
+      this.isExportingDocx = false;
+      this.boundMessageHandler = (event) => this.handleMessage(event);
+      window.addEventListener("message", this.boundMessageHandler);
+    }
+    open(paper, overrides = {}) {
+      if (!paper || !paper.questionCount) {
+        showToast("\u672A\u68C0\u6D4B\u5230\u8BD5\u5377\u6570\u636E");
+        return;
+      }
+      this.currentPaper = paper;
+      const settings = loadSettings({
+        title: paper.title,
+        ...overrides
+      });
+      saveSettings(settings);
+      const htmlContent = buildPreviewDocumentHtml(paper, settings, this.studioScriptCode);
+      this.mountIframe(htmlContent);
+    }
+    mountIframe(htmlContent) {
+      document.getElementById(OVERLAY_ID)?.remove();
+      const overlay = document.createElement("div");
+      overlay.id = OVERLAY_ID;
+      overlay.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;background:rgba(0,0,0,0.85);z-index:2147483600;";
+      const iframe = document.createElement("iframe");
+      iframe.style.cssText = "width:100%;height:100%;border:none;display:block;background:#3f444c;";
+      iframe.srcdoc = htmlContent;
+      overlay.appendChild(iframe);
+      document.body.appendChild(overlay);
+    }
+    close() {
+      document.getElementById(OVERLAY_ID)?.remove();
+    }
+    destroy() {
+      this.close();
+      window.removeEventListener("message", this.boundMessageHandler);
+    }
+    async handleMessage(event) {
+      const data = event?.data;
+      if (!data || typeof data.type !== "string" || !data.type.startsWith("xkw:")) return;
+      if (data.type === "xkw:close") {
+        this.close();
+        return;
+      }
+      if (data.type === "xkw:saveSettings") {
+        saveSettings(data.settings || {});
+        return;
+      }
+      if (data.type === "xkw:rebuild" && this.currentPaper) {
+        this.open(this.currentPaper, data.settings || {});
+        return;
+      }
+      if (!this.currentPaper) return;
+      const mergedSettings = loadSettings({ title: this.currentPaper.title, ...data.settings || {} });
+      if (data.type === "xkw:exportWord") {
+        if (this.isExportingDocx) {
+          showToast("\u6B63\u5728\u751F\u6210 .docx\u2026");
+          return;
+        }
+        this.isExportingDocx = true;
+        showToast("\u6B63\u5728\u751F\u6210 .docx\u2026", 15e3);
+        try {
+          const stats = await downloadDocxDocument(this.currentPaper, mergedSettings, {
+            onProgress({ completed, total }) {
+              if (total > 0 && (completed === total || completed % 5 === 0)) {
+                showToast(`\u6B63\u5728\u751F\u6210 .docx ${completed}/${total}`, 15e3);
+              }
+            }
+          });
+          const sizeKb = (stats.sizeBytes / 1024).toFixed(1);
+          showToast(`\u5DF2\u5BFC\u51FA .docx \xB7 ${sizeKb} KB`, 3200);
+        } catch (err) {
+          showToast(`\u5BFC\u51FA\u5931\u8D25\uFF1A${err?.message || "\u8BF7\u91CD\u8BD5"}`, 4e3);
+        } finally {
+          this.isExportingDocx = false;
+        }
+      } else if (data.type === "xkw:copyWord") {
+        const ok = await copyWordRichText(this.currentPaper, mergedSettings);
+        showToast(ok ? "\u5DF2\u590D\u5236 Word \u5BCC\u6587\u672C" : "\u590D\u5236\u5931\u8D25");
+      } else if (data.type === "xkw:exportMarkdown") {
+        downloadMarkdownDocument(this.currentPaper, mergedSettings);
+        showToast("\u5DF2\u5BFC\u51FA Markdown");
+      } else if (data.type === "xkw:copyMarkdown") {
+        const ok = await copyMarkdownText(this.currentPaper, mergedSettings);
+        showToast(ok ? "\u5DF2\u590D\u5236 Markdown" : "\u590D\u5236\u5931\u8D25");
+      }
+    }
+  };
+
+  // src/router/guide.js
+  var GUIDE_STYLE_ID = "xkw-pc-redirect-guide-style";
+  var GUIDE_CARD_ID = "xkw-pc-redirect-guide-card";
+  var GUIDE_PILL_ID = "xkw-pc-redirect-guide-pill";
+  var GUIDE_CSS = `
+  #${GUIDE_CARD_ID} {
+    position: fixed !important;
+    right: 24px !important;
+    bottom: 24px !important;
+    width: min(390px, calc(100vw - 32px)) !important;
+    background: #ffffff !important;
+    color: #1f2937 !important;
+    border: 1px solid #dbeafe !important;
+    border-radius: 14px !important;
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18) !important;
+    padding: 18px 20px !important;
+    z-index: 2147483000 !important;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+    line-height: 1.5 !important;
+    box-sizing: border-box !important;
+  }
+  #${GUIDE_CARD_ID} * { box-sizing: border-box !important; }
+  .xkw-guide-header {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    margin-bottom: 8px !important;
+  }
+  .xkw-guide-badge {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    color: #1d4ed8 !important;
+    background: #eff6ff !important;
+    padding: 3px 10px !important;
+    border-radius: 999px !important;
+  }
+  .xkw-guide-close {
+    border: none !important;
+    background: transparent !important;
+    color: #9ca3af !important;
+    font-size: 18px !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+    padding: 2px 6px !important;
+    border-radius: 6px !important;
+  }
+  .xkw-guide-close:hover { background: #f3f4f6 !important; color: #374151 !important; }
+  .xkw-guide-title {
+    font-size: 15px !important;
+    font-weight: 700 !important;
+    color: #111827 !important;
+    margin: 0 0 12px !important;
+  }
+  .xkw-guide-check {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    font-size: 12px !important;
+    color: #374151 !important;
+    margin-bottom: 14px !important;
+    cursor: pointer !important;
+    user-select: none !important;
+  }
+  .xkw-guide-check input {
+    width: 15px !important;
+    height: 15px !important;
+    accent-color: #2563eb !important;
+    margin: 0 !important;
+  }
+  .xkw-guide-actions {
+    display: flex !important;
+    gap: 8px !important;
+  }
+  .xkw-guide-btn-primary {
+    flex: 1 !important;
+    background: #2563eb !important;
+    color: #ffffff !important;
+    border: none !important;
+    border-radius: 8px !important;
+    padding: 9px 14px !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    transition: background 0.15s ease !important;
+  }
+  .xkw-guide-btn-primary:hover { background: #1d4ed8 !important; }
+  .xkw-guide-btn-secondary {
+    background: #f3f4f6 !important;
+    color: #374151 !important;
+    border: 1px solid #e5e7eb !important;
+    border-radius: 8px !important;
+    padding: 9px 12px !important;
+    font-size: 13px !important;
+    cursor: pointer !important;
+  }
+  .xkw-guide-btn-secondary:hover { background: #e5e7eb !important; }
+  #${GUIDE_PILL_ID} {
+    position: fixed !important;
+    right: 24px !important;
+    bottom: 24px !important;
+    z-index: 2147482999 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    background: #2563eb !important;
+    color: #ffffff !important;
+    border: none !important;
+    border-radius: 999px !important;
+    padding: 11px 18px !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35) !important;
+    cursor: pointer !important;
+    transition: transform 0.15s ease, background 0.15s ease !important;
+  }
+  #${GUIDE_PILL_ID}:hover { background: #1d4ed8 !important; transform: translateY(-1px) !important; }
+`;
+  function removeExistingGuide() {
+    document.getElementById(GUIDE_CARD_ID)?.remove();
+    document.getElementById(GUIDE_PILL_ID)?.remove();
+  }
+  function renderCompactPill(targetUrl, isPaper) {
+    removeExistingGuide();
+    const pill = document.createElement("button");
+    pill.id = GUIDE_PILL_ID;
+    pill.type = "button";
+    pill.textContent = isPaper ? "\u524D\u5F80 mzujuan \u6392\u7248\u5BFC\u51FA" : "\u524D\u5F80 mzujuan";
+    pill.addEventListener("click", () => {
+      window.location.href = targetUrl;
+    });
+    document.body.appendChild(pill);
+  }
+  function renderGuidanceCard(targetUrl, isPaper) {
+    removeExistingGuide();
+    const autoRedirect = Boolean(getValue("autoRedirectMobile", false));
+    let redirectTimer = null;
+    const card = document.createElement("div");
+    card.id = GUIDE_CARD_ID;
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", "\u5207\u6362\u81F3\u79FB\u52A8\u7AEF\u6293\u53D6\u5F15\u5BFC");
+    const header = document.createElement("div");
+    header.className = "xkw-guide-header";
+    const badge = document.createElement("span");
+    badge.className = "xkw-guide-badge";
+    badge.textContent = isPaper ? "mzujuan \u79FB\u52A8\u7AEF" : "mzujuan";
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "xkw-guide-close";
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "\u5173\u95ED\u5F15\u5BFC");
+    closeBtn.textContent = "\xD7";
+    header.append(badge, closeBtn);
+    const title = document.createElement("div");
+    title.className = "xkw-guide-title";
+    title.textContent = autoRedirect ? "\u6B63\u5728\u8DF3\u8F6C\u81F3 mzujuan\u2026" : "\u5207\u6362\u81F3 mzujuan \u79FB\u52A8\u7AEF";
+    const checkLabel = document.createElement("label");
+    checkLabel.className = "xkw-guide-check";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = autoRedirect;
+    const checkText = document.createElement("span");
+    checkText.textContent = "\u81EA\u52A8\u8DF3\u8F6C";
+    checkLabel.append(checkbox, checkText);
+    const actions = document.createElement("div");
+    actions.className = "xkw-guide-actions";
+    const goBtn = document.createElement("button");
+    goBtn.className = "xkw-guide-btn-primary";
+    goBtn.type = "button";
+    goBtn.textContent = "\u7ACB\u5373\u524D\u5F80";
+    const laterBtn = document.createElement("button");
+    laterBtn.className = "xkw-guide-btn-secondary";
+    laterBtn.type = "button";
+    laterBtn.textContent = autoRedirect ? "\u53D6\u6D88" : "\u6682\u4E0D";
+    actions.append(goBtn, laterBtn);
+    card.append(header, title, checkLabel, actions);
+    document.body.appendChild(card);
+    const cancelTimer = () => {
+      if (redirectTimer !== null) {
+        clearTimeout(redirectTimer);
+        redirectTimer = null;
+      }
+    };
+    checkbox.addEventListener("change", () => {
+      setValue("autoRedirectMobile", checkbox.checked);
+      if (!checkbox.checked) cancelTimer();
+    });
+    goBtn.addEventListener("click", () => {
+      cancelTimer();
+      setValue("autoRedirectMobile", checkbox.checked);
+      window.location.href = targetUrl;
+    });
+    const dismiss = () => {
+      cancelTimer();
+      if (autoRedirect) {
+        checkbox.checked = false;
+        setValue("autoRedirectMobile", false);
+      }
+      renderCompactPill(targetUrl, isPaper);
+    };
+    closeBtn.addEventListener("click", dismiss);
+    laterBtn.addEventListener("click", dismiss);
+    if (autoRedirect && isPaper) {
+      redirectTimer = setTimeout(() => {
+        window.location.replace(targetUrl);
+      }, 900);
+    }
+  }
+  function initPcRedirectGuide() {
+    injectStyle(GUIDE_CSS, GUIDE_STYLE_ID);
+    let lastHref = "";
+    const refresh = () => {
+      if (window.location.href === lastHref) return;
+      lastHref = window.location.href;
+      const { targetUrl, isPaper } = resolveMobileTargetUrl(window.location.href, document);
+      if (!targetUrl) return;
+      if (isPaper) {
+        renderGuidanceCard(targetUrl, true);
+      } else {
+        renderCompactPill(targetUrl, false);
+      }
+    };
+    refresh();
+    window.addEventListener("popstate", refresh);
+    window.addEventListener("hashchange", refresh);
+  }
+
+  // src/ui/mobile-bar.js
+  var BAR_STYLE_ID = "xkw-mobile-bar-style";
+  var BAR_ID = "xkw-mobile-action-bar";
+  var BAR_CSS = `
+  #${BAR_ID} {
+    position: fixed !important;
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px)) !important;
+    max-width: 460px !important;
+    margin: 0 auto !important;
+    z-index: 2147482000 !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto auto auto 36px !important;
+    align-items: center !important;
+    gap: 6px !important;
+    padding: 6px !important;
+    border-radius: 16px !important;
+    background: rgba(15, 23, 42, 0.92) !important;
+    backdrop-filter: blur(20px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: 0 16px 40px rgba(2, 6, 23, 0.42), 0 2px 8px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+    box-sizing: border-box !important;
+    transition: transform 0.2s ease, opacity 0.2s ease !important;
+  }
+  #${BAR_ID} * { box-sizing: border-box !important; }
+  #${BAR_ID}.xkw-dock-pc {
+    grid-template-columns: auto auto auto auto auto 36px !important;
+    max-width: none !important;
+  }
+  #${BAR_ID}.xkw-collapsed {
+    display: flex !important;
+    left: auto !important;
+    right: 14px !important;
+    width: 48px !important;
+    height: 48px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+    border-color: rgba(147, 197, 253, 0.45) !important;
+    box-shadow: 0 12px 28px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3) !important;
+  }
+  #${BAR_ID}.xkw-collapsed .xkw-dock-expanded { display: none !important; }
+  #${BAR_ID}:not(.xkw-collapsed) .xkw-dock-expand-btn { display: none !important; }
+  .xkw-dock-expand-btn {
+    width: 48px !important;
+    height: 48px !important;
+    border: none !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    color: #ffffff !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .xkw-dock-btn {
+    min-width: 0 !important;
+    height: 36px !important;
+    padding: 0 11px !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    border-radius: 10px !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    color: #f1f5f9 !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+    white-space: nowrap !important;
+    font-variant-numeric: tabular-nums !important;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease, filter 0.15s ease !important;
+  }
+  .xkw-dock-btn svg {
+    width: 14px !important;
+    height: 14px !important;
+    flex-shrink: 0 !important;
+    display: block !important;
+  }
+  .xkw-dock-btn:active { transform: scale(0.96) !important; }
+  .xkw-dock-btn:hover { background: rgba(255, 255, 255, 0.16) !important; color: #ffffff !important; }
+  .xkw-dock-btn.xkw-btn-primary {
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+    border-color: rgba(147, 197, 253, 0.32) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+  }
+  .xkw-dock-btn.xkw-btn-primary:hover { filter: brightness(1.08) !important; }
+  .xkw-dock-btn.xkw-btn-word {
+    background: linear-gradient(135deg, #059669 0%, #0d9488 100%) !important;
+    border-color: rgba(110, 231, 183, 0.32) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 14px rgba(5, 150, 105, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+  }
+  .xkw-dock-btn.xkw-btn-word:hover { filter: brightness(1.08) !important; }
+  .xkw-dock-btn.xkw-btn-intercept.is-on {
+    background: rgba(16, 185, 129, 0.16) !important;
+    border-color: rgba(52, 211, 153, 0.38) !important;
+    color: #a7f3d0 !important;
+  }
+  .xkw-dock-dot {
+    width: 7px !important;
+    height: 7px !important;
+    border-radius: 999px !important;
+    background: #64748b !important;
+    flex-shrink: 0 !important;
+  }
+  .xkw-btn-intercept.is-on .xkw-dock-dot {
+    background: #34d399 !important;
+    box-shadow: 0 0 8px rgba(52, 211, 153, 0.85) !important;
+  }
+  .xkw-fab-badge {
+    height: 18px !important;
+    padding: 0 6px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 10.5px !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    background: rgba(255, 255, 255, 0.2) !important;
+    border-radius: 999px !important;
+  }
+  .xkw-dock-collapse {
+    width: 36px !important;
+    padding: 0 !important;
+    border-color: transparent !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+    color: #cbd5e1 !important;
+    font-size: 17px !important;
+  }
+  @media (min-width: 720px) {
+    #${BAR_ID} {
+      display: inline-flex !important;
+      left: 50% !important;
+      right: auto !important;
+      bottom: 20px !important;
+      transform: translateX(-50%) !important;
+      max-width: none !important;
+      padding: 6px !important;
+      gap: 6px !important;
+    }
+    #${BAR_ID}.xkw-collapsed {
+      left: auto !important;
+      right: 76px !important;
+      bottom: 20px !important;
+      transform: none !important;
+    }
+    .xkw-dock-btn { padding: 0 13px !important; }
+    .xkw-dock-collapse { width: 36px !important; padding: 0 !important; }
+  }
+  @media (max-width: 719px) {
+    #${BAR_ID},
+    #${BAR_ID}.xkw-dock-pc {
+      grid-template-columns: minmax(0, 1fr) auto auto auto 36px !important;
+      max-width: 460px !important;
+    }
+    .xkw-dock-btn { height: 38px !important; padding: 0 9px !important; font-size: 12px !important; }
+    .xkw-dock-collapse { width: 36px !important; height: 38px !important; padding: 0 !important; }
+    .xkw-btn-mobile-hide { display: none !important; }
+  }
+`;
+  var ICON_STUDIO = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 1a2 2 0 0 0-2 2v2h2V3h6v2h2V3a2 2 0 0 0-2-2H5Zm-1 9h8v5H4v-5Zm1 1v3h6v-3H5ZM2 5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1V9h10v4h1a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H2Z"/></svg>';
+  var ICON_DOCX = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.5L9.5 0H4Zm5 1.5L12.5 5H9.5a.5.5 0 0 1-.5-.5V1.5ZM4.6 7.5h1.2l.8 3.2.9-3.2h1l.9 3.2.8-3.2h1.2l-1.4 5h-1.1l-.9-3.1-.9 3.1H6l-1.4-5Z"/></svg>';
+  var ICON_MOBILE = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 1A1.5 1.5 0 0 0 3 2.5v11A1.5 1.5 0 0 0 4.5 15h7a1.5 1.5 0 0 0 1.5-1.5v-11A1.5 1.5 0 0 0 11.5 1h-7ZM8 12.25a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>';
+  function startMobileAdCleaner() {
+    const clean = () => {
+      for (const selector of MOBILE_AD_SELECTORS) {
+        document.querySelectorAll(selector).forEach((el) => el.remove());
+      }
+    };
+    clean();
+    const observer = new MutationObserver(clean);
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => observer.disconnect();
+  }
+  function mountMobileActionBar(options = {}, handlers = {}) {
+    injectStyle(BAR_CSS, BAR_STYLE_ID);
+    document.getElementById(BAR_ID)?.remove();
+    const isLegacyPaper = typeof options?.questionCount === "number" && !options.host;
+    const config = isLegacyPaper ? { questionCount: options.questionCount, host: "mobile" } : options;
+    const questionCount = Number(config.questionCount) || 0;
+    const isPc = config.host === "pc";
+    let interceptEnabled = config.interceptEnabled !== false;
+    const root = document.createElement("div");
+    root.id = BAR_ID;
+    if (isPc) root.classList.add("xkw-dock-pc");
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "xkw-dock-expand-btn";
+    expandBtn.setAttribute("aria-label", "\u5C55\u5F00\u5DE5\u5177\u680F");
+    expandBtn.innerHTML = ICON_STUDIO;
+    expandBtn.addEventListener("click", () => root.classList.remove("xkw-collapsed"));
+    const mainBtn = document.createElement("button");
+    mainBtn.type = "button";
+    mainBtn.className = "xkw-dock-btn xkw-btn-primary xkw-dock-expanded";
+    mainBtn.innerHTML = ICON_STUDIO;
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = "\u6392\u7248\u9884\u89C8";
+    mainBtn.append(labelSpan);
+    if (questionCount > 0) {
+      const badgeSpan = document.createElement("span");
+      badgeSpan.className = "xkw-fab-badge";
+      badgeSpan.textContent = String(questionCount);
+      mainBtn.append(badgeSpan);
+    }
+    mainBtn.addEventListener("click", () => handlers.onOpenStudio?.());
+    const wordBtn = document.createElement("button");
+    wordBtn.type = "button";
+    wordBtn.className = "xkw-dock-btn xkw-btn-word xkw-dock-expanded";
+    wordBtn.innerHTML = `${ICON_DOCX}<span>DOCX</span>`;
+    wordBtn.title = "\u5BFC\u51FA Word (.docx)";
+    wordBtn.addEventListener("click", () => handlers.onExportWord?.());
+    const mdBtn = document.createElement("button");
+    mdBtn.type = "button";
+    mdBtn.className = "xkw-dock-btn xkw-dock-expanded";
+    mdBtn.textContent = "MD";
+    mdBtn.title = "\u5BFC\u51FA Markdown";
+    mdBtn.addEventListener("click", () => handlers.onExportMarkdown?.());
+    const interceptBtn = document.createElement("button");
+    interceptBtn.type = "button";
+    interceptBtn.className = `xkw-dock-btn xkw-btn-intercept xkw-dock-expanded${interceptEnabled ? " is-on" : ""}`;
+    const dot = document.createElement("span");
+    dot.className = "xkw-dock-dot";
+    const interceptLabel = document.createElement("span");
+    interceptLabel.textContent = "\u63A5\u7BA1";
+    interceptBtn.append(dot, interceptLabel);
+    interceptBtn.title = "\u63A5\u7BA1\u539F\u751F\u4E0B\u8F7D\u6309\u94AE";
+    interceptBtn.addEventListener("click", () => {
+      interceptEnabled = !interceptEnabled;
+      interceptBtn.classList.toggle("is-on", interceptEnabled);
+      handlers.onToggleIntercept?.(interceptEnabled);
+    });
+    const collapseBtn = document.createElement("button");
+    collapseBtn.type = "button";
+    collapseBtn.className = "xkw-dock-btn xkw-dock-collapse xkw-dock-expanded";
+    collapseBtn.setAttribute("aria-label", "\u6536\u8D77\u5DE5\u5177\u680F");
+    collapseBtn.textContent = "\u2212";
+    collapseBtn.addEventListener("click", () => root.classList.add("xkw-collapsed"));
+    const elements = [expandBtn, mainBtn, wordBtn, mdBtn, interceptBtn];
+    if (isPc && handlers.onOpenMobile) {
+      const mobileBtn = document.createElement("button");
+      mobileBtn.type = "button";
+      mobileBtn.className = "xkw-dock-btn xkw-btn-mobile-hide xkw-dock-expanded";
+      mobileBtn.innerHTML = `${ICON_MOBILE}<span>\u79FB\u52A8\u7248</span>`;
+      mobileBtn.title = "\u524D\u5F80 mzujuan";
+      mobileBtn.addEventListener("click", () => handlers.onOpenMobile?.());
+      elements.push(mobileBtn);
+    }
+    elements.push(collapseBtn);
+    root.append(...elements);
+    document.body.appendChild(root);
+    return root;
+  }
+  function unmountMobileActionBar() {
+    document.getElementById(BAR_ID)?.remove();
+  }
+
+  // src/main.js
+  var STUDIO_CLIENT_CODE = true ? '(() => {\n  // src/config/constants.js\n  var MOBILE_HOST = "mzujuan.xkw.com";\n  var MOBILE_ORIGIN = `https://${MOBILE_HOST}`;\n  var MOBILE_AD_SELECTORS = Object.freeze([\n    ".app-box",\n    ".default-app-box",\n    ".open-app-bar",\n    ".download-app-banner",\n    ".app-download-tip",\n    ".aside-pop.activity-btn",\n    ".ai-entry.fixed"\n  ]);\n  var FORMULA_MODES = Object.freeze([\n    { value: "native", label: "\\u539F\\u751F MathML" },\n    { value: "svg", label: "\\u77E2\\u91CF SVG" },\n    { value: "latex", label: "LaTeX \\u6E90\\u7801" }\n  ]);\n  var PRINT_MODES = Object.freeze([\n    { value: "q", label: "\\u4EC5\\u8BD5\\u9898" },\n    { value: "qa", label: "\\u8BD5\\u9898\\u4E0E\\u7B54\\u6848\\u89E3\\u6790" },\n    { value: "qe", label: "\\u7B54\\u6848\\u89E3\\u6790\\u9644\\u672B\\u5C3E" },\n    { value: "a", label: "\\u4EC5\\u7B54\\u6848\\u4E0E\\u89E3\\u6790" }\n  ]);\n  var FONT_OPTIONS = Object.freeze([\n    { value: \'"Times New Roman", SimSun, "Songti SC", serif\', label: "\\u5B8B\\u4F53 + \\u65B0\\u7F57\\u9A6C" },\n    { value: \'SimSun, "Songti SC", serif\', label: "\\u5B8B\\u4F53" },\n    { value: \'"Microsoft YaHei", "PingFang SC", sans-serif\', label: "\\u5FAE\\u8F6F\\u96C5\\u9ED1" },\n    { value: \'SimHei, "PingFang SC", sans-serif\', label: "\\u9ED1\\u4F53" },\n    { value: \'KaiTi, "Songti SC", serif\', label: "\\u6977\\u4F53" },\n    { value: \'FangSong, "Songti SC", serif\', label: "\\u4EFF\\u5B8B" },\n    { value: \'"Noto Serif SC", "Times New Roman", serif\', label: "\\u601D\\u6E90\\u5B8B\\u4F53" },\n    { value: \'"Noto Sans SC", "PingFang SC", sans-serif\', label: "\\u601D\\u6E90\\u9ED1\\u4F53" }\n  ]);\n  var SIZE_OPTIONS = Object.freeze([\n    "14px",\n    "15px",\n    "16px",\n    "17px",\n    "18px",\n    "20px",\n    "22px"\n  ]);\n  var LINE_HEIGHT_OPTIONS = Object.freeze([\n    { value: "1.2", label: "1.2" },\n    { value: "1.35", label: "1.35" },\n    { value: "1.5", label: "1.5" },\n    { value: "1.75", label: "1.75" },\n    { value: "2", label: "2.0" }\n  ]);\n  var LAYOUT_PRESETS = Object.freeze({\n    exam: {\n      label: "\\u8003\\u8BD5\\u6807\\u51C6",\n      settings: {\n        font: \'"Times New Roman", SimSun, "Songti SC", serif\',\n        size: "16px",\n        lineHeight: "1.5",\n        titleSize: "24px",\n        pageFont: \'"Times New Roman", SimSun, "Songti SC", serif\',\n        pageSize: "12px",\n        pageBold: true,\n        showPageNumber: true,\n        pageMargins: "18,15,22,15",\n        questionSpacing: "10",\n        paragraphSpacing: "8",\n        contentAlign: "left",\n        numberGap: "0.55",\n        answerRowHeight: "1.8",\n        pageGap: "20",\n        previewLayout: "double",\n        previewZoom: "auto"\n      }\n    },\n    "word-normal": {\n      label: "Word \\u666E\\u901A",\n      settings: { pageMargins: "25.4,25.4,25.4,25.4" }\n    },\n    "word-narrow": {\n      label: "Word \\u7A84",\n      settings: { pageMargins: "12.7,12.7,12.7,12.7" }\n    },\n    "word-moderate": {\n      label: "Word \\u9002\\u4E2D",\n      settings: { pageMargins: "25.4,19.05,25.4,19.05" }\n    },\n    compact: {\n      label: "\\u7D27\\u51D1\\u7701\\u7EB8",\n      settings: {\n        pageMargins: "12,12,16,12",\n        questionSpacing: "4",\n        paragraphSpacing: "4",\n        lineHeight: "1.35"\n      }\n    },\n    "word-wide": {\n      label: "Word \\u5BBD",\n      settings: { pageMargins: "25.4,50.8,25.4,50.8" }\n    }\n  });\n  var DEFAULT_SETTINGS = Object.freeze({\n    mode: "q",\n    formulaMode: "native",\n    font: \'"Times New Roman", SimSun, "Songti SC", serif\',\n    size: "16px",\n    lineHeight: "1.5",\n    title: "",\n    titleSize: "24px",\n    pageFont: \'"Times New Roman", SimSun, "Songti SC", serif\',\n    pageSize: "12px",\n    pageBold: true,\n    showPageNumber: true,\n    pageMargins: "18,15,22,15",\n    layoutPreset: "exam",\n    questionSpacing: "10",\n    previewLayout: "double",\n    previewZoom: "auto",\n    paragraphSpacing: "8",\n    contentAlign: "left",\n    numberGap: "0.55",\n    answerRowHeight: "1.8",\n    pageGap: "20",\n    editorPanelWidth: "340",\n    editorPanelTab: "document",\n    editorOpen: true,\n    includeParse: true,\n    autoRedirectMobile: false,\n    interceptNativeDownload: true,\n    interceptAction: "studio"\n  });\n  var PERSISTABLE_SETTING_KEYS = Object.freeze([\n    "mode",\n    "formulaMode",\n    "font",\n    "size",\n    "lineHeight",\n    "titleSize",\n    "pageFont",\n    "pageSize",\n    "pageBold",\n    "showPageNumber",\n    "pageMargins",\n    "layoutPreset",\n    "questionSpacing",\n    "previewLayout",\n    "previewZoom",\n    "paragraphSpacing",\n    "contentAlign",\n    "numberGap",\n    "answerRowHeight",\n    "pageGap",\n    "editorPanelWidth",\n    "editorPanelTab",\n    "editorOpen",\n    "includeParse",\n    "autoRedirectMobile",\n    "interceptNativeDownload",\n    "interceptAction"\n  ]);\n\n  // src/preview/pagination.js\n  var OVERFLOW_TOLERANCE = 0.75;\n  function applyCjkLatinSpacing(root) {\n    const cjkRegex = /[\\u3400-\\u9fff\\uf900-\\ufaff]/;\n    const containers = root.querySelectorAll(".xkw-question-body, .xkw-answer-item, .xkw-section-title");\n    containers.forEach((container) => {\n      const textNodes = [];\n      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {\n        acceptNode(node) {\n          const parent = node.parentElement;\n          if (!parent || !node.textContent || !/[A-Za-z]/.test(node.textContent) || !cjkRegex.test(node.textContent)) {\n            return NodeFilter.FILTER_REJECT;\n          }\n          return parent.closest("script, style, svg, math, code, pre, .zh-latin-gap") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;\n        }\n      });\n      let current;\n      while (current = walker.nextNode()) {\n        textNodes.push(current);\n      }\n      textNodes.forEach((textNode) => {\n        const raw = textNode.textContent;\n        const marked = raw.replace(/([\\u3400-\\u9fff\\uf900-\\ufaff])(?=[A-Za-z])/g, "$1\\0").replace(/([A-Za-z])(?=[\\u3400-\\u9fff\\uf900-\\ufaff])/g, "$1\\0");\n        if (marked === raw) return;\n        const frag = document.createDocumentFragment();\n        marked.split("\\0").forEach((part, idx, arr) => {\n          if (part) frag.appendChild(document.createTextNode(part));\n          if (idx < arr.length - 1) {\n            const gap = document.createElement("span");\n            gap.className = "zh-latin-gap";\n            gap.setAttribute("aria-hidden", "true");\n            frag.appendChild(gap);\n          }\n        });\n        textNode.replaceWith(frag);\n      });\n    });\n  }\n  function scaleFormulaSvgs(root, bodySizePx) {\n    const ratio = Math.max(0.75, Math.min(2.2, (Number(bodySizePx) || 16) / 14));\n    root.querySelectorAll("img.xkw-formula-svg").forEach((img) => {\n      const baseW = Number(img.dataset.baseWidth) || img.naturalWidth || Number(img.getAttribute("width")) || 0;\n      const baseH = Number(img.dataset.baseHeight) || img.naturalHeight || Number(img.getAttribute("height")) || 0;\n      if (baseW > 0 && baseH > 0) {\n        img.dataset.baseWidth = String(baseW);\n        img.dataset.baseHeight = String(baseH);\n        img.style.width = `${(baseW * ratio).toFixed(2)}px`;\n        img.style.height = `${(baseH * ratio).toFixed(2)}px`;\n      }\n    });\n  }\n  function createPageNode() {\n    const shell = document.createElement("div");\n    shell.className = "paper-shell";\n    const paper = document.createElement("div");\n    paper.className = "paper";\n    const content = document.createElement("div");\n    content.className = "paper-content";\n    const footer = document.createElement("div");\n    footer.className = "paper-footer";\n    paper.append(content, footer);\n    shell.appendChild(paper);\n    return { shell, paper, content, footer };\n  }\n  function nodeOverflows(node, contentEl) {\n    const contentRect = contentEl.getBoundingClientRect();\n    const nodeRect = node.getBoundingClientRect();\n    return nodeRect.bottom > contentRect.bottom + OVERFLOW_TOLERANCE;\n  }\n  function findSplitElement(wrapper, pageBottom) {\n    const candidates = wrapper.querySelectorAll(\n      ".xkw-line, p, tr, .xkw-answer-row, .xkw-parse-row, .xkw-answer-space, .xkw-explain"\n    );\n    let firstOverflow = null;\n    for (const el of candidates) {\n      const rect = el.getBoundingClientRect();\n      if (rect.height <= 0) continue;\n      if (rect.bottom > pageBottom + OVERFLOW_TOLERANCE) {\n        firstOverflow = el;\n        if (el.classList.contains("xkw-line") || el.tagName === "TR" || el.tagName === "P") {\n          return el;\n        }\n      }\n    }\n    return firstOverflow;\n  }\n  function splitWrapperAtElement(wrapper, splitEl) {\n    const wrapperRect = wrapper.getBoundingClientRect();\n    const splitRect = splitEl.getBoundingClientRect();\n    if (splitRect.top <= wrapperRect.top + 4) {\n      return null;\n    }\n    const range = document.createRange();\n    range.setStartBefore(splitEl);\n    range.setEndAfter(wrapper.lastChild);\n    const extracted = range.extractContents();\n    if (!extracted.textContent.trim() && !extracted.querySelector("img, math, .xkw-answer-space")) {\n      return null;\n    }\n    const nextWrapper = document.createElement("div");\n    nextWrapper.className = wrapper.className;\n    nextWrapper.classList.add("q-wrapper-continued");\n    if (wrapper.dataset.blockId) nextWrapper.dataset.blockId = wrapper.dataset.blockId;\n    if (wrapper.dataset.blockLabel) nextWrapper.dataset.blockLabel = wrapper.dataset.blockLabel;\n    nextWrapper.tabIndex = 0;\n    nextWrapper.appendChild(extracted);\n    return nextWrapper;\n  }\n  function paginateDocument({ sourceRoot, paperContainer, blockEdits = {}, onPageCount }) {\n    paperContainer.innerHTML = "";\n    const pages = [];\n    const appendNewPage = () => {\n      const page = createPageNode();\n      paperContainer.appendChild(page.shell);\n      pages.push(page);\n      return page;\n    };\n    let currentPage = appendNewPage();\n    const queue = Array.from(sourceRoot.children).map((el) => el.cloneNode(true));\n    let iterations = 0;\n    const maxIterations = Math.max(400, queue.length * 16);\n    while (queue.length > 0 && iterations < maxIterations) {\n      iterations += 1;\n      const block = queue.shift();\n      const blockId = block.dataset?.blockId || "";\n      const edit = blockId ? blockEdits[blockId] : null;\n      if (edit?.lines > 0 && !block.querySelector(".xkw-answer-space")) {\n        const space = document.createElement("div");\n        space.className = "xkw-answer-space";\n        space.style.setProperty("--answer-lines", String(edit.lines));\n        block.appendChild(space);\n      }\n      if (edit?.breakBefore && currentPage.content.children.length > 0) {\n        const marker = document.createElement("div");\n        marker.className = "manual-break-badge";\n        marker.textContent = "\\u2193 \\u624B\\u52A8\\u5206\\u9875 \\u2193";\n        currentPage.content.appendChild(marker);\n        currentPage = appendNewPage();\n      }\n      currentPage.content.appendChild(block);\n      if (nodeOverflows(block, currentPage.content)) {\n        const contentHeight = currentPage.content.getBoundingClientRect().height;\n        const blockHeight = block.getBoundingClientRect().height;\n        const shouldSplitInPlace = block.classList.contains("q-wrapper") && blockHeight > contentHeight * 0.65 && currentPage.content.children.length > 1;\n        if (shouldSplitInPlace) {\n          const pageBottom = currentPage.content.getBoundingClientRect().bottom;\n          const splitTarget = findSplitElement(block, pageBottom);\n          if (splitTarget && splitTarget !== block) {\n            const remainder = splitWrapperAtElement(block, splitTarget);\n            if (remainder) {\n              queue.unshift(remainder);\n            } else {\n              currentPage.content.removeChild(block);\n              currentPage = appendNewPage();\n              currentPage.content.appendChild(block);\n            }\n          } else {\n            currentPage.content.removeChild(block);\n            currentPage = appendNewPage();\n            currentPage.content.appendChild(block);\n          }\n        } else if (currentPage.content.children.length > 1) {\n          currentPage.content.removeChild(block);\n          currentPage = appendNewPage();\n          currentPage.content.appendChild(block);\n        }\n        const splitDepth = Number(block.dataset?.splitDepth || 0);\n        if (nodeOverflows(block, currentPage.content) && block.classList.contains("q-wrapper") && splitDepth < 12) {\n          const pageBottom = currentPage.content.getBoundingClientRect().bottom;\n          const splitTarget = findSplitElement(block, pageBottom);\n          if (splitTarget && splitTarget !== block) {\n            const remainder = splitWrapperAtElement(block, splitTarget);\n            if (remainder) {\n              remainder.dataset.splitDepth = String(splitDepth + 1);\n              queue.unshift(remainder);\n            }\n          }\n        }\n      }\n      if (edit?.breakAfter && queue.length > 0) {\n        const marker = document.createElement("div");\n        marker.className = "manual-break-badge";\n        marker.textContent = "\\u2193 \\u624B\\u52A8\\u5206\\u9875 \\u2193";\n        currentPage.content.appendChild(marker);\n        currentPage = appendNewPage();\n      }\n    }\n    const total = pages.length;\n    pages.forEach((page, idx) => {\n      page.footer.textContent = `\\u7B2C ${idx + 1} \\u9875 / \\u5171 ${total} \\u9875`;\n    });\n    onPageCount?.(total);\n    return pages;\n  }\n\n  // src/preview/studio-client.js\n  var PAPER_WIDTH_PX = 210 * (96 / 25.4);\n  var PAPER_HEIGHT_PX = 297 * (96 / 25.4);\n  var ZOOM_STEPS = [0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2];\n  function bootstrapStudio() {\n    const stateNode = document.getElementById("xkw-studio-state");\n    if (!stateNode) return;\n    const initialState = JSON.parse(stateNode.textContent || "{}");\n    const settings = { ...initialState.settings || {} };\n    const blockEdits = { ...settings.documentEdits || {} };\n    const sourceContent = document.getElementById("source-content");\n    const paperContainer = document.getElementById("paper-container");\n    const pageViewport = document.getElementById("page-viewport");\n    const pageCountEl = document.getElementById("preview-page-count");\n    const zoomValueEl = document.getElementById("zoom-value");\n    const editorToggleBtn = document.getElementById("editor-toggle");\n    const editorResizeHandle = document.getElementById("editor-resize-handle");\n    const questionToolbar = document.getElementById("question-float-toolbar");\n    const questionLabelEl = document.getElementById("question-toolbar-label");\n    const questionLineCountEl = document.getElementById("question-line-count");\n    let activeBlockId = "";\n    let currentScale = 1;\n    let saveTimer = 0;\n    let renderFrame = 0;\n    function notifyHost(payload) {\n      window.parent.postMessage(payload, "*");\n    }\n    function scheduleSave() {\n      clearTimeout(saveTimer);\n      saveTimer = setTimeout(() => {\n        notifyHost({\n          type: "xkw:saveSettings",\n          settings: { ...settings, documentEdits: blockEdits }\n        });\n      }, 220);\n    }\n    function requestRebuild() {\n      notifyHost({\n        type: "xkw:rebuild",\n        settings: { ...settings, documentEdits: blockEdits }\n      });\n    }\n    function applyCssVars() {\n      const root = document.documentElement.style;\n      const [top, right, bottom, left] = String(settings.pageMargins || "18,15,22,15").split(",").map((val) => Math.max(8, Math.min(55, Number(val) || 15)));\n      root.setProperty("--doc-font", settings.font);\n      root.setProperty("--doc-size", settings.size);\n      root.setProperty("--doc-line-height", String(settings.lineHeight));\n      root.setProperty("--title-size", settings.titleSize);\n      root.setProperty("--margin-top", `${top}mm`);\n      root.setProperty("--margin-right", `${right}mm`);\n      root.setProperty("--margin-bottom", `${bottom}mm`);\n      root.setProperty("--margin-left", `${left}mm`);\n      root.setProperty("--question-spacing", `${Number(settings.questionSpacing) || 10}px`);\n      root.setProperty("--paragraph-spacing", `${Number(settings.paragraphSpacing) || 8}px`);\n      root.setProperty("--number-gap", `${Number(settings.numberGap) || 0.55}em`);\n      root.setProperty("--content-align", settings.contentAlign === "justify" ? "justify" : "left");\n      root.setProperty("--answer-row-height", `${Number(settings.answerRowHeight) || 1.8}em`);\n      root.setProperty("--page-gap", `${Number(settings.pageGap) || 20}px`);\n      root.setProperty("--page-font", settings.pageFont || settings.font);\n      root.setProperty("--page-size", settings.pageSize || "12px");\n      root.setProperty("--page-weight", settings.pageBold ? "700" : "400");\n      root.setProperty("--editor-width", `${Math.max(280, Math.min(520, Number(settings.editorPanelWidth) || 340))}px`);\n      document.body.classList.toggle("hide-page-numbers", !settings.showPageNumber);\n      const titleNode = sourceContent.querySelector(\'[data-document-title="true"]\');\n      if (titleNode) {\n        titleNode.textContent = settings.title || "";\n        titleNode.style.display = settings.title ? "" : "none";\n      }\n      scaleFormulaSvgs(sourceContent, parseFloat(settings.size) || 16);\n    }\n    function computeAutoScale() {\n      const isNarrow = window.innerWidth <= 820;\n      const horizontalPad = isNarrow ? 20 : 48;\n      const viewportWidth = Math.max(260, pageViewport.clientWidth - horizontalPad);\n      const gap = Number(settings.pageGap) || 20;\n      const columns = settings.previewLayout === "double" && viewportWidth > 760 ? 2 : 1;\n      const needed = columns * PAPER_WIDTH_PX + (columns - 1) * gap;\n      return Math.max(0.28, Math.min(1.25, viewportWidth / needed));\n    }\n    function applyViewScale() {\n      const isSingle = settings.previewLayout === "single";\n      paperContainer.classList.toggle("layout-single", isSingle);\n      document.querySelectorAll("[data-layout]").forEach((btn) => {\n        btn.classList.toggle("active", btn.dataset.layout === settings.previewLayout);\n      });\n      currentScale = settings.previewZoom === "auto" ? computeAutoScale() : Math.max(0.3, Math.min(2, Number(settings.previewZoom) || 1));\n      if (zoomValueEl) {\n        zoomValueEl.textContent = settings.previewZoom === "auto" ? `\\u81EA\\u52A8 ${Math.round(currentScale * 100)}%` : `${Math.round(currentScale * 100)}%`;\n      }\n      const scaledW = `${(PAPER_WIDTH_PX * currentScale).toFixed(1)}px`;\n      const scaledH = `${(PAPER_HEIGHT_PX * currentScale).toFixed(1)}px`;\n      paperContainer.querySelectorAll(".paper-shell").forEach((shell) => {\n        shell.style.width = scaledW;\n        shell.style.height = scaledH;\n        const paper = shell.querySelector(".paper");\n        if (paper) {\n          paper.style.transform = `scale(${currentScale})`;\n        }\n      });\n      positionQuestionToolbar();\n    }\n    function renderPages() {\n      applyCssVars();\n      paginateDocument({\n        sourceRoot: sourceContent,\n        paperContainer,\n        blockEdits,\n        onPageCount(total) {\n          if (pageCountEl) pageCountEl.textContent = `\\u5171 ${total} \\u9875`;\n        }\n      });\n      scaleFormulaSvgs(paperContainer, parseFloat(settings.size) || 16);\n      bindQuestionInteractions();\n      applyViewScale();\n    }\n    function scheduleRender() {\n      cancelAnimationFrame(renderFrame);\n      renderFrame = requestAnimationFrame(renderPages);\n    }\n    function hideQuestionToolbar() {\n      activeBlockId = "";\n      questionToolbar.classList.remove("visible");\n      paperContainer.querySelectorAll(".q-wrapper.active-block").forEach((el) => el.classList.remove("active-block"));\n    }\n    function updateQuestionToolbarState() {\n      if (!activeBlockId) {\n        questionToolbar.classList.remove("visible");\n        return;\n      }\n      const edit = blockEdits[activeBlockId] || { lines: 0, breakBefore: false, breakAfter: false };\n      const block = paperContainer.querySelector(`.q-wrapper[data-block-id="${CSS.escape(activeBlockId)}"]`);\n      if (!block) {\n        hideQuestionToolbar();\n        return;\n      }\n      questionLabelEl.textContent = block.dataset.blockLabel || activeBlockId;\n      questionLineCountEl.textContent = `${edit.lines || 0} \\u884C`;\n      questionToolbar.querySelector(\'[data-qaction="break-before"]\')?.classList.toggle("active", Boolean(edit.breakBefore));\n      questionToolbar.querySelector(\'[data-qaction="break-after"]\')?.classList.toggle("active", Boolean(edit.breakAfter));\n      questionToolbar.classList.add("visible");\n      positionQuestionToolbar();\n    }\n    function positionQuestionToolbar() {\n      if (!activeBlockId || !questionToolbar.classList.contains("visible")) return;\n      const block = paperContainer.querySelector(`.q-wrapper[data-block-id="${CSS.escape(activeBlockId)}"]`);\n      if (!block) return;\n      const rect = block.getBoundingClientRect();\n      const tbRect = questionToolbar.getBoundingClientRect();\n      const top = Math.max(58, rect.top - tbRect.height - 8);\n      const left = Math.max(12, Math.min(window.innerWidth - tbRect.width - 12, rect.left));\n      questionToolbar.style.top = `${top}px`;\n      questionToolbar.style.left = `${left}px`;\n    }\n    function bindQuestionInteractions() {\n      paperContainer.querySelectorAll(".q-wrapper").forEach((wrapper) => {\n        const id = wrapper.dataset.blockId || "";\n        if (id && id === activeBlockId) wrapper.classList.add("active-block");\n        wrapper.addEventListener("click", (event) => {\n          event.stopPropagation();\n          paperContainer.querySelectorAll(".q-wrapper.active-block").forEach((el) => el.classList.remove("active-block"));\n          activeBlockId = id;\n          paperContainer.querySelectorAll(`.q-wrapper[data-block-id="${CSS.escape(id)}"]`).forEach((el) => el.classList.add("active-block"));\n          updateQuestionToolbarState();\n        });\n      });\n    }\n    function mutateActiveBlock(action) {\n      if (!activeBlockId) return;\n      const edit = {\n        lines: 0,\n        breakBefore: false,\n        breakAfter: false,\n        ...blockEdits[activeBlockId] || {}\n      };\n      if (action === "add-line") edit.lines = Math.min(24, edit.lines + 1);\n      if (action === "add-4") edit.lines = Math.min(24, edit.lines + 4);\n      if (action === "remove-line") edit.lines = Math.max(0, edit.lines - 1);\n      if (action === "break-before") edit.breakBefore = !edit.breakBefore;\n      if (action === "break-after") edit.breakAfter = !edit.breakAfter;\n      if (action === "clear") {\n        delete blockEdits[activeBlockId];\n      } else {\n        blockEdits[activeBlockId] = edit;\n      }\n      scheduleSave();\n      renderPages();\n      updateQuestionToolbarState();\n    }\n    function setEditorTab(tab) {\n      settings.editorPanelTab = tab;\n      document.querySelectorAll("[data-editor-tab]").forEach((btn) => {\n        btn.classList.toggle("active", btn.dataset.editorTab === tab);\n      });\n      document.querySelectorAll("[data-editor-pane]").forEach((pane) => {\n        pane.hidden = pane.dataset.editorPane !== tab;\n      });\n      scheduleSave();\n    }\n    function setEditorOpen(open) {\n      settings.editorOpen = Boolean(open);\n      document.body.classList.toggle("editor-open", settings.editorOpen);\n      editorToggleBtn?.classList.toggle("active", settings.editorOpen);\n      applyViewScale();\n      scheduleSave();\n    }\n    function syncControlsFromSettings() {\n      const [top, right, bottom, left] = String(settings.pageMargins || "18,15,22,15").split(",");\n      const map = {\n        "setting-mode": settings.mode,\n        "setting-formula-mode": settings.formulaMode,\n        "setting-title": settings.title,\n        "setting-title-size": settings.titleSize,\n        "setting-spacing": settings.questionSpacing,\n        "setting-font": settings.font,\n        "setting-size": settings.size,\n        "setting-line-height": settings.lineHeight,\n        "setting-paragraph-spacing": settings.paragraphSpacing,\n        "setting-align": settings.contentAlign,\n        "setting-number-gap": settings.numberGap,\n        "setting-margin-top": top || "18",\n        "setting-margin-right": right || "15",\n        "setting-margin-bottom": bottom || "22",\n        "setting-margin-left": left || "15",\n        "setting-answer-row-height": settings.answerRowHeight,\n        "setting-page-gap": settings.pageGap,\n        "setting-page-font": settings.pageFont,\n        "setting-page-size": settings.pageSize,\n        "setting-intercept-action": settings.interceptAction || "studio"\n      };\n      for (const [id, val] of Object.entries(map)) {\n        const el = document.getElementById(id);\n        if (el) el.value = String(val ?? "");\n      }\n      const chkParse = document.getElementById("setting-include-parse");\n      if (chkParse) chkParse.checked = settings.includeParse !== false;\n      const chkPageNum = document.getElementById("setting-page-number");\n      if (chkPageNum) chkPageNum.checked = settings.showPageNumber !== false;\n      const chkPageBold = document.getElementById("setting-page-bold");\n      if (chkPageBold) chkPageBold.checked = Boolean(settings.pageBold);\n      const chkIntercept = document.getElementById("setting-intercept-download");\n      if (chkIntercept) chkIntercept.checked = settings.interceptNativeDownload !== false;\n      document.querySelectorAll("[data-layout-preset]").forEach((btn) => {\n        btn.classList.toggle("active", btn.dataset.layoutPreset === settings.layoutPreset);\n      });\n    }\n    function bindControls() {\n      document.querySelectorAll("[data-layout]").forEach((btn) => {\n        btn.addEventListener("click", () => {\n          settings.previewLayout = btn.dataset.layout;\n          applyViewScale();\n          scheduleSave();\n        });\n      });\n      document.querySelectorAll("[data-zoom]").forEach((btn) => {\n        btn.addEventListener("click", () => {\n          const action = btn.dataset.zoom;\n          if (action === "auto") {\n            settings.previewZoom = "auto";\n          } else {\n            const idx = ZOOM_STEPS.findIndex((step) => step >= currentScale - 0.01);\n            const nextIdx = action === "in" ? Math.min(ZOOM_STEPS.length - 1, (idx === -1 ? ZOOM_STEPS.length - 1 : idx) + 1) : Math.max(0, (idx === -1 ? ZOOM_STEPS.length - 1 : idx) - 1);\n            settings.previewZoom = String(ZOOM_STEPS[nextIdx]);\n          }\n          applyViewScale();\n          scheduleSave();\n        });\n      });\n      pageViewport.addEventListener(\n        "wheel",\n        (event) => {\n          if (!event.ctrlKey && !event.metaKey) return;\n          event.preventDefault();\n          const delta = event.deltaY < 0 ? 0.08 : -0.08;\n          const next = Math.max(0.35, Math.min(2, currentScale + delta));\n          settings.previewZoom = next.toFixed(2);\n          applyViewScale();\n          scheduleSave();\n        },\n        { passive: false }\n      );\n      pageViewport.addEventListener("scroll", positionQuestionToolbar);\n      pageViewport.addEventListener("click", () => hideQuestionToolbar());\n      window.addEventListener("resize", applyViewScale);\n      editorToggleBtn?.addEventListener("click", () => setEditorOpen(!settings.editorOpen));\n      document.getElementById("editor-close")?.addEventListener("click", () => setEditorOpen(false));\n      document.getElementById("editor-backdrop")?.addEventListener("click", () => setEditorOpen(false));\n      document.getElementById("btn-print")?.addEventListener("click", () => window.print());\n      document.getElementById("btn-close")?.addEventListener("click", () => notifyHost({ type: "xkw:close" }));\n      const exportActions = [\n        ["btn-export-word", "xkw:exportWord"],\n        ["panel-export-word", "xkw:exportWord"],\n        ["panel-copy-word", "xkw:copyWord"],\n        ["btn-export-md", "xkw:exportMarkdown"],\n        ["panel-export-md", "xkw:exportMarkdown"],\n        ["panel-copy-md", "xkw:copyMarkdown"]\n      ];\n      exportActions.forEach(([id, msgType]) => {\n        document.getElementById(id)?.addEventListener("click", () => {\n          notifyHost({ type: msgType, settings: { ...settings, documentEdits: blockEdits } });\n        });\n      });\n      document.querySelectorAll("[data-editor-tab]").forEach((btn) => {\n        btn.addEventListener("click", () => setEditorTab(btn.dataset.editorTab));\n      });\n      questionToolbar.querySelectorAll("[data-qaction]").forEach((btn) => {\n        btn.addEventListener("click", (event) => {\n          event.stopPropagation();\n          mutateActiveBlock(btn.dataset.qaction);\n        });\n      });\n      const rebuildIds = ["setting-mode", "setting-formula-mode", "setting-include-parse"];\n      rebuildIds.forEach((id) => {\n        document.getElementById(id)?.addEventListener("change", (event) => {\n          const el = event.target;\n          if (id === "setting-mode") settings.mode = el.value;\n          if (id === "setting-formula-mode") settings.formulaMode = el.value;\n          if (id === "setting-include-parse") settings.includeParse = el.checked;\n          requestRebuild();\n        });\n      });\n      const liveBindings = [\n        ["setting-title", "title", "input"],\n        ["setting-title-size", "titleSize", "change"],\n        ["setting-spacing", "questionSpacing", "input"],\n        ["setting-font", "font", "change"],\n        ["setting-size", "size", "change"],\n        ["setting-line-height", "lineHeight", "change"],\n        ["setting-paragraph-spacing", "paragraphSpacing", "input"],\n        ["setting-align", "contentAlign", "change"],\n        ["setting-number-gap", "numberGap", "input"],\n        ["setting-answer-row-height", "answerRowHeight", "input"],\n        ["setting-page-gap", "pageGap", "input"],\n        ["setting-page-font", "pageFont", "change"],\n        ["setting-page-size", "pageSize", "change"]\n      ];\n      liveBindings.forEach(([id, key, eventName]) => {\n        document.getElementById(id)?.addEventListener(eventName, (event) => {\n          settings[key] = event.target.value;\n          scheduleSave();\n          scheduleRender();\n        });\n      });\n      const marginIds = ["setting-margin-top", "setting-margin-right", "setting-margin-bottom", "setting-margin-left"];\n      marginIds.forEach((id) => {\n        document.getElementById(id)?.addEventListener("input", () => {\n          settings.pageMargins = marginIds.map((mId) => document.getElementById(mId)?.value || "15").join(",");\n          settings.layoutPreset = "custom";\n          scheduleSave();\n          scheduleRender();\n        });\n      });\n      document.getElementById("setting-page-number")?.addEventListener("change", (event) => {\n        settings.showPageNumber = event.target.checked;\n        applyCssVars();\n        scheduleSave();\n      });\n      document.getElementById("setting-page-bold")?.addEventListener("change", (event) => {\n        settings.pageBold = event.target.checked;\n        applyCssVars();\n        scheduleSave();\n      });\n      document.getElementById("setting-intercept-download")?.addEventListener("change", (event) => {\n        settings.interceptNativeDownload = event.target.checked;\n        scheduleSave();\n      });\n      document.getElementById("setting-intercept-action")?.addEventListener("change", (event) => {\n        settings.interceptAction = event.target.value === "docx" ? "docx" : "studio";\n        scheduleSave();\n      });\n      document.querySelectorAll("[data-layout-preset]").forEach((btn) => {\n        btn.addEventListener("click", () => {\n          const key = btn.dataset.layoutPreset;\n          const preset = LAYOUT_PRESETS[key];\n          if (!preset) return;\n          Object.assign(settings, preset.settings, { layoutPreset: key });\n          syncControlsFromSettings();\n          scheduleSave();\n          scheduleRender();\n        });\n      });\n      document.getElementById("editor-reset")?.addEventListener("click", () => {\n        Object.assign(settings, LAYOUT_PRESETS.exam.settings, { layoutPreset: "exam" });\n        syncControlsFromSettings();\n        scheduleSave();\n        scheduleRender();\n      });\n      let dragging = false;\n      editorResizeHandle?.addEventListener("mousedown", (event) => {\n        event.preventDefault();\n        dragging = true;\n      });\n      window.addEventListener("mousemove", (event) => {\n        if (!dragging) return;\n        const width = Math.max(280, Math.min(520, window.innerWidth - event.clientX));\n        settings.editorPanelWidth = String(Math.round(width));\n        document.documentElement.style.setProperty("--editor-width", `${Math.round(width)}px`);\n        applyViewScale();\n      });\n      window.addEventListener("mouseup", () => {\n        if (!dragging) return;\n        dragging = false;\n        scheduleSave();\n      });\n    }\n    applyCjkLatinSpacing(sourceContent);\n    syncControlsFromSettings();\n    bindControls();\n    setEditorTab(settings.editorPanelTab || "document");\n    setEditorOpen(window.innerWidth > 900 && settings.editorOpen !== false);\n    renderPages();\n    const imgs = Array.from(sourceContent.querySelectorAll("img"));\n    let pending = imgs.filter((img) => !img.complete).length;\n    if (pending > 0) {\n      const onSettled = () => {\n        pending -= 1;\n        if (pending <= 0) scheduleRender();\n      };\n      imgs.forEach((img) => {\n        if (!img.complete) {\n          img.addEventListener("load", onSettled, { once: true });\n          img.addEventListener("error", onSettled, { once: true });\n        }\n      });\n    }\n  }\n  if (document.readyState === "loading") {\n    document.addEventListener("DOMContentLoaded", bootstrapStudio);\n  } else {\n    bootstrapStudio();\n  }\n})();\n' : "";
+  function bootstrapStudioApp(hostMode) {
+    const isMobile = hostMode === "mobile";
+    const stopAdCleaner = isMobile ? startMobileAdCleaner() : () => {
+    };
+    const previewController = new PreviewOverlayController(STUDIO_CLIENT_CODE);
+    let isExportingDocx = false;
+    let isResolvingPaper = false;
+    const resolvePaper = async () => {
+      if (isResolvingPaper) {
+        showToast("\u6B63\u5728\u52A0\u8F7D\u8BD5\u5377\u6570\u636E\u2026");
+        return null;
+      }
+      const quick = isMobile ? crawlCurrentMobilePaper(window, document) : null;
+      if (quick && quick.questionCount > 0 && quick.source !== "dom-fallback") {
+        return quick;
+      }
+      isResolvingPaper = true;
+      showToast("\u6B63\u5728\u901A\u8FC7\u534F\u8BAE\u83B7\u53D6\u5B8C\u6574\u8BD5\u5377\u2026", 1e4);
+      try {
+        const resolved = await resolveCurrentPaperMultiStrategy(window, document);
+        if (!resolved || !resolved.questionCount) {
+          showToast("\u672A\u68C0\u6D4B\u5230\u8BD5\u5377\u6570\u636E");
+          return null;
+        }
+        if (resolved.protocolWarning === "WAF_SLIDER_REQUIRED") {
+          showToast("\u534F\u8BAE\u89E6\u53D1\u9A8C\u8BC1\uFF0C\u5DF2\u5207\u56DE\u9875\u5185\u9898\u5E72", 3600);
+        } else {
+          hideToast();
+        }
+        return resolved;
+      } catch (err) {
+        showToast(err?.message || "\u52A0\u8F7D\u8BD5\u5377\u5931\u8D25", 3600);
+        return null;
+      } finally {
+        isResolvingPaper = false;
+      }
+    };
+    const openStudio = async () => {
+      const paper = await resolvePaper();
+      if (!paper) return;
+      previewController.open(paper);
+    };
+    const exportWord = async () => {
+      if (isExportingDocx) {
+        showToast("\u6B63\u5728\u751F\u6210 .docx\u2026");
+        return;
+      }
+      const paper = await resolvePaper();
+      if (!paper) return;
+      isExportingDocx = true;
+      const settings = loadSettings({ title: paper.title });
+      showToast("\u6B63\u5728\u751F\u6210 .docx\u2026", 15e3);
+      try {
+        const stats = await downloadDocxDocument(paper, settings, {
+          onProgress({ completed, total }) {
+            if (total > 0 && (completed === total || completed % 5 === 0)) {
+              showToast(`\u6B63\u5728\u751F\u6210 .docx ${completed}/${total}`, 15e3);
+            }
+          }
+        });
+        const sizeKb = (stats.sizeBytes / 1024).toFixed(1);
+        showToast(`\u5DF2\u5BFC\u51FA .docx \xB7 ${sizeKb} KB`, 3200);
+      } catch (err) {
+        showToast(`\u5BFC\u51FA\u5931\u8D25\uFF1A${err?.message || "\u8BF7\u91CD\u8BD5"}`, 4e3);
+      } finally {
+        isExportingDocx = false;
+      }
+    };
+    const exportMarkdown = async () => {
+      const paper = await resolvePaper();
+      if (!paper) return;
+      const settings = loadSettings({ title: paper.title });
+      downloadMarkdownDocument(paper, settings);
+      showToast("\u5DF2\u5BFC\u51FA Markdown");
+    };
+    const stopInterceptor = installDownloadInterceptor({
+      isEnabled: () => loadSettings().interceptNativeDownload !== false,
+      onIntercept() {
+        const currentSettings = loadSettings();
+        showToast("\u5DF2\u63A5\u7BA1\u8BD5\u5377\u4E0B\u8F7D");
+        if (currentSettings.interceptAction === "docx") {
+          exportWord();
+        } else {
+          openStudio();
+        }
+      }
+    });
+    const mountForCurrentPaper = () => {
+      const currentSettings = loadSettings();
+      const { targetUrl, isPaper } = resolveMobileTargetUrl(window.location.href, document);
+      if (!isMobile && !isPaper) {
+        unmountMobileActionBar();
+        initPcRedirectGuide();
+        return;
+      }
+      if (!isMobile && isPaper && currentSettings.autoRedirectMobile && targetUrl) {
+        window.location.replace(targetUrl);
+        return;
+      }
+      const localPaper = isMobile ? crawlCurrentMobilePaper(window, document) : null;
+      if (isMobile && (!localPaper || localPaper.questionCount === 0) && !isPaper) {
+        unmountMobileActionBar();
+        return;
+      }
+      const questionCount = localPaper?.questionCount || document.querySelectorAll(".exam-item__cnt").length || 0;
+      mountMobileActionBar(
+        {
+          host: hostMode,
+          questionCount,
+          interceptEnabled: currentSettings.interceptNativeDownload !== false
+        },
+        {
+          onOpenStudio: openStudio,
+          onExportWord: exportWord,
+          onExportMarkdown: exportMarkdown,
+          onToggleIntercept(nextEnabled) {
+            saveSettings({ interceptNativeDownload: nextEnabled });
+            showToast(nextEnabled ? "\u5DF2\u5F00\u542F\u4E0B\u8F7D\u63A5\u7BA1" : "\u5DF2\u5173\u95ED\u4E0B\u8F7D\u63A5\u7BA1");
+          },
+          onOpenMobile: !isMobile && targetUrl ? () => {
+            window.location.href = targetUrl;
+          } : null
+        }
+      );
+    };
+    mountForCurrentPaper();
+    setTimeout(mountForCurrentPaper, 600);
+    const stopSpa = observeSpaNavigation(() => {
+      mountForCurrentPaper();
+      setTimeout(mountForCurrentPaper, 500);
+    });
+    return () => {
+      stopAdCleaner();
+      stopInterceptor();
+      stopSpa();
+      previewController.destroy();
+      unmountMobileActionBar();
+    };
+  }
+  function bootstrap() {
+    if (typeof window.__XKW_STUDIO_CLEANUP__ === "function") {
+      try {
+        window.__XKW_STUDIO_CLEANUP__();
+      } catch {
+      }
+    }
+    const hostname = window.location.hostname;
+    if (isPcHost(hostname)) {
+      window.__XKW_STUDIO_CLEANUP__ = bootstrapStudioApp("pc");
+      return;
+    }
+    if (isMobileHost(hostname)) {
+      window.__XKW_STUDIO_CLEANUP__ = bootstrapStudioApp("mobile");
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootstrap);
+  } else {
+    bootstrap();
+  }
 })();
