@@ -17,8 +17,8 @@
 // @connect      staticzujuan.xkw.com
 // @connect      img.xkw.com
 // @connect      xkw.com
-// @updateURL    https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js
-// @downloadURL  https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js
+// @updateURL    https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js
+// @downloadURL  https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js
 // @run-at       document-end
 // @license      MITNC-1.0
 // ==/UserScript==

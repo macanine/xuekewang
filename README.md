@@ -18,12 +18,12 @@
 
 | 线路 | 一键安装链接 | 说明 |
 | --- | --- | --- |
-| 国内镜像 1（推荐） | [点击安装（jsdmirror）](https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js) | 国内 CDN，响应快 |
-| 国内镜像 2 | [点击安装（gcore jsDelivr）](https://gcore.jsdelivr.net/gh/macanine/xuekewang@main/user.js?.user.js) | 备用 CDN 线路 |
-| 国内镜像 3 | [点击安装（gh-proxy）](https://gh-proxy.com/https://raw.githubusercontent.com/macanine/xuekewang/main/user.js?.user.js) | GitHub 实时反代，更新无缓存延迟 |
-| GitHub 原链 | [点击安装（GitHub Raw）](https://raw.githubusercontent.com/macanine/xuekewang/main/user.js?.user.js) | 需直连 GitHub |
+| 国内镜像 1（推荐） | [点击安装（jsdmirror）](https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js) | 国内 CDN，响应快 |
+| 国内镜像 2 | [点击安装（gcore jsDelivr）](https://gcore.jsdelivr.net/gh/macanine/xuekewang@main/xuekewang.user.js) | 备用 CDN 线路 |
+| 国内镜像 3 | [点击安装（gh-proxy）](https://gh-proxy.com/https://raw.githubusercontent.com/macanine/xuekewang/main/xuekewang.user.js) | GitHub 实时反代，更新无缓存延迟 |
+| GitHub 原链 | [点击安装（GitHub Raw）](https://raw.githubusercontent.com/macanine/xuekewang/main/xuekewang.user.js) | 需直连 GitHub |
 
-也可以在油猴管理面板点 **新建脚本**，手动复制本仓库根目录的 [`user.js`](./user.js) 粘贴保存。
+也可以在油猴管理面板点 **新建脚本**，手动复制本仓库根目录的 [`xuekewang.user.js`](./xuekewang.user.js) 粘贴保存。
 
 ## 怎么用
 

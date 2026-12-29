@@ -47,14 +47,16 @@ async function buildAll() {
   const bundledCode = result.outputFiles[0].text;
   const distFile = path.join(DIST_DIR, 'xuekewang.user.js');
   const rootFile = path.join(ROOT_DIR, 'user.js');
+  const rootUserscriptFile = path.join(ROOT_DIR, 'xuekewang.user.js');
 
   await Promise.all([
     fs.writeFile(distFile, bundledCode, 'utf8'),
     fs.writeFile(rootFile, bundledCode, 'utf8'),
+    fs.writeFile(rootUserscriptFile, bundledCode, 'utf8'),
   ]);
 
   const sizeKb = (Buffer.byteLength(bundledCode, 'utf8') / 1024).toFixed(1);
-  console.log(`[build] Built dist/xuekewang.user.js & user.js (${sizeKb} KB) in ${Date.now() - startTime}ms`);
+  console.log(`[build] Built xuekewang.user.js, user.js & dist/xuekewang.user.js (${sizeKb} KB) in ${Date.now() - startTime}ms`);
 }
 
 await buildAll();

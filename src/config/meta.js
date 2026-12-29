@@ -9,8 +9,8 @@ export const USERSCRIPT_META = Object.freeze({
   icon: 'https://mzujuan.xkw.com/favicon.ico',
   grants: ['GM_setValue', 'GM_getValue', 'GM_addStyle', 'GM_notification', 'GM_xmlhttpRequest'],
   connects: ['mzujuan.xkw.com', 'zujuan.xkw.com', 'staticzujuan.xkw.com', 'img.xkw.com', 'xkw.com'],
-  updateURL: 'https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js',
-  downloadURL: 'https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/user.js?.user.js',
+  updateURL: 'https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js',
+  downloadURL: 'https://cdn.jsdmirror.com/gh/macanine/xuekewang@main/xuekewang.user.js',
   runAt: 'document-end',
   license: 'MITNC-1.0',
 });
